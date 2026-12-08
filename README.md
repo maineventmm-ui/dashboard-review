@@ -22,6 +22,9 @@ Each person signs in with their own passcode and:
 - arranges each dashboard on a drag and drop board (sections, tabs, accordions, combine, cut, new ideas)
   and previews the result as a real menu.
 
+The panel has a Sign out button, and anyone who leaves the site untouched for ten minutes is signed out and
+has to type their passcode again (`IDLE_SECONDS` changes how long).
+
 Each reviewer is sent their own review only. Nobody on the team sees anyone else's grades, calls, comments or
 layouts. The owner sees everyone's.
 

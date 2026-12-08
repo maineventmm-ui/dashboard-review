@@ -34,7 +34,7 @@ SECRET_SET = bool(os.environ.get("SESSION_SECRET"))
 MONGO_URL = os.environ.get("MONGO_URL", "").strip()
 DB_NAME = os.environ.get("DB_NAME", "dashboard_review")
 COOKIE = "dr_session"
-SESSION_DAYS = 30
+IDLE = int(os.environ.get("IDLE_SECONDS") or 600)     # signed out after this long without touching the site
 MAX_BODY = 300_000
 DASHBOARDS = {"organizer", "venue", "promoter", "creator", "door"}
 VERDICTS = {"keep", "improve", "combine", "cut"}
@@ -141,17 +141,17 @@ def new_code():
 
 
 def sign(key):
-    exp = int(time.time()) + SESSION_DAYS * 86400
-    body = f"{key}.{exp}"
+    """Who is signed in and when they last did something. It stops working IDLE seconds after that."""
+    body = f"{key}.{int(time.time())}"
     sig = hmac.new(SECRET, body.encode(), hashlib.sha256).digest()
     return body + "." + base64.urlsafe_b64encode(sig).decode().rstrip("=")
 
 
 def unsign(value):
     try:
-        key, exp, sig = value.rsplit(".", 2)
-        want = base64.urlsafe_b64encode(hmac.new(SECRET, f"{key}.{exp}".encode(), hashlib.sha256).digest()).decode().rstrip("=")
-        if hmac.compare_digest(sig, want) and int(exp) > time.time():
+        key, at, sig = value.rsplit(".", 2)
+        want = base64.urlsafe_b64encode(hmac.new(SECRET, f"{key}.{at}".encode(), hashlib.sha256).digest()).decode().rstrip("=")
+        if hmac.compare_digest(sig, want) and -60 <= time.time() - int(at) <= IDLE:
             return key
     except Exception:
         pass
@@ -248,6 +248,12 @@ async def guard(request: Request, call_next):
         if int(request.headers.get("content-length") or 0) > MAX_BODY:
             return JSONResponse({"error": "That is too much to save at once."}, status_code=413)
     response = await call_next(request)
+    # Being signed in lasts while the person is doing something: anything they open or save counts, and the page's own
+    # background check counts only when it says they touched the screen since the last one.
+    if response.status_code < 400 and path not in ("/_rv/login", "/_rv/logout", "/healthz"):
+        key = unsign(request.cookies.get(COOKIE, ""))
+        if key and (path != "/_rv/state" or request.headers.get("x-active") == "1"):
+            keep(response, key, request.url.scheme == "https" or request.headers.get("x-forwarded-proto") == "https")
     response.headers["X-Robots-Tag"] = "noindex, nofollow"
     response.headers["X-Content-Type-Options"] = "nosniff"
     response.headers["Referrer-Policy"] = "same-origin"
@@ -255,6 +261,10 @@ async def guard(request: Request, call_next):
     if request.url.scheme == "https" or request.headers.get("x-forwarded-proto") == "https":
         response.headers["Strict-Transport-Security"] = "max-age=31536000"
     return response
+
+
+def keep(res, key, secure):
+    res.set_cookie(COOKIE, sign(key), max_age=IDLE + 60, httponly=True, secure=secure, samesite="lax", path="/")
 
 
 def fail(msg, code=400):
@@ -314,7 +324,7 @@ async def login(request: Request):
         p = dict(people()[key]); p["seen"] = int(time.time() * 1000); store.put("people", key, p); people(fresh=True)
     res = JSONResponse({"ok": True})
     secure = request.url.scheme == "https" or request.headers.get("x-forwarded-proto") == "https"
-    res.set_cookie(COOKIE, sign(key), max_age=SESSION_DAYS * 86400, httponly=True, secure=secure, samesite="lax", path="/")
+    keep(res, key, secure)
     return res
 
 
@@ -369,7 +379,7 @@ def state_for(key, p):
     out = {
         "me": {"key": key, "name": p.get("name") or ("" if p.get("seat") else key), "seat": bool(p.get("seat")), "dash": p.get("dash") or "organizer", "owner": key == "owner", "seen": int((ppl.get("owner") or {}).get("seen") or 0) if key == "owner" else 0},
         "reviewers": reviewers, "marks": store.all("marks"), "boards": store.all("boards"), "screens": store.all("screens"),
-        "durable": store.durable and SECRET_SET,
+        "durable": store.durable and SECRET_SET, "idle": IDLE,
     }
     if key != "owner":   # a reviewer is sent their own review and nobody else's: no grades, calls, layouts or names
         out["reviewers"] = {k: v for k, v in reviewers.items() if k in (key, "owner")}

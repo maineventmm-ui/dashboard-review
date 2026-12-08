@@ -130,7 +130,7 @@
     var first = !loaded; loaded = true;
     S.who = st.me; lsSet("me-review-who", st.me);
     S.data.reviewers = st.reviewers || {}; S.data.decisions = st.decisions || {}; S.data.people = st.people || {}; S.durable = st.durable !== false;
-    S.data.pins = st.pins || {}; S.sent = st.sent || 0; S.seen = (st.me && st.me.seen) || 0;
+    S.data.pins = st.pins || {}; S.sent = st.sent || 0; S.seen = (st.me && st.me.seen) || 0; if (st.idle) idleLimit = st.idle;
     ["marks", "boards", "screens"].forEach(function (coll) {
       var next = {}, cur = S.data[coll] || {}, srv = st[coll] || {};
       Object.keys(srv).forEach(function (id) {
@@ -152,7 +152,9 @@
     render();
   }
   function load() {
-    return rvFetch(API + "/state", { credentials: "same-origin", headers: etag ? { "If-None-Match": etag } : {} }).then(function (r) {
+    var hd = etag ? { "If-None-Match": etag } : {};
+    if (Date.now() - lastInput < 30000) hd["X-Active"] = "1";       // they touched the screen since the last check, so they stay signed in
+    return rvFetch(API + "/state", { credentials: "same-origin", headers: hd }).then(function (r) {
       if (r.status === 401) { location.reload(); return null; }
       if (r.status === 304) { if (S.mode === "connecting") setMode("shared"); return null; }
       if (!r.ok) throw new Error("state");
@@ -161,6 +163,24 @@
     }).catch(function () { if (S.mode !== "local") setMode("local", OFFLINE); });
   }
   function refresh() { etag = ""; return load(); }
+
+  // ---------- signed out after ten quiet minutes ----------
+  var lastInput = Date.now(), idleWarned = false, idleLimit = 600;
+  function touched() { lastInput = Date.now(); idleWarned = false; }
+  ["pointerdown", "keydown", "wheel", "touchstart"].forEach(function (ev) { window.addEventListener(ev, touched, { capture: true, passive: true }); });
+  function signOut(why) {
+    try { sessionStorage.removeItem("me-review-ui"); } catch (e) { /* nothing kept */ }
+    var done = function () { location.replace(location.pathname + (why ? "?" + why : "")); };
+    call("POST", "/logout").then(done, done);
+  }
+  function idleCheck() {
+    if (!S.who) return;
+    var quiet = (Date.now() - lastInput) / 1000;
+    if (quiet >= idleLimit) { signOut("idle"); return; }
+    if (quiet >= idleLimit - 60 && !idleWarned) { idleWarned = true; toast("Still there? You'll be signed out in a minute."); }
+  }
+  setInterval(idleCheck, 5000);
+  document.addEventListener("visibilitychange", function () { if (!document.hidden) idleCheck(); });
 
   // ---------- reading and changing the review ----------
   function myMarks() { var k = me(); if (!S.data.marks[k]) S.data.marks[k] = { t: 0, f: {} }; return S.data.marks[k]; }
@@ -283,7 +303,7 @@
     ".hd{display:flex;align-items:center;gap:10px;padding:12px 14px 10px;border-bottom:1px solid var(--line)}",
     ".hd .t{flex:1;min-width:0}.hd .t b{display:block;font-size:15px;font-weight:600;letter-spacing:-.01em}.hd .t span{display:block;color:var(--mut);font-size:11.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}",
     ".ib{all:unset;display:inline-flex;align-items:center;justify-content:center;width:30px;height:30px;border-radius:8px;color:var(--mut);cursor:pointer}.ib:hover{background:var(--bg3);color:var(--ink)}",
-    ".who{all:unset;display:inline-flex;align-items:center;gap:6px;padding:5px 10px;border-radius:8px;border:1px solid var(--line2);background:var(--bg3);font-weight:600;font-size:12px;max-width:130px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;cursor:pointer}",
+    ".who{all:unset;display:inline-flex;align-items:center;gap:6px;padding:5px 10px;border-radius:8px;border:1px solid var(--line2);background:var(--bg3);font-weight:600;font-size:12px;max-width:110px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;cursor:pointer}",
     ".dot{width:7px;height:7px;border-radius:50%;background:var(--mut);flex:none}.dot.ok{background:var(--ok)}.dot.warn{background:var(--gold)}",
     ".note{margin:0;padding:8px 14px;background:rgba(232,179,74,.08);color:var(--gold);font-size:12px;border-bottom:1px solid var(--line)}",
     ".tabs{display:flex;gap:2px;padding:8px 10px 0;border-bottom:1px solid var(--line);overflow-x:auto}.tabs button{white-space:nowrap!important}",
@@ -378,7 +398,7 @@
       frame = h("iframe", { class: "pf", title: "The phone version of the dashboards", src: location.pathname });
       frame.addEventListener("load", function () {
         frameReady = true;
-        try { var fw = frame.contentWindow; fw.addEventListener("tkz-route", function (e) { setPath(e.detail || ""); }); fw.addEventListener("scroll", schedMarks, true); fw.addEventListener("scroll", placeArr, true); setPath(fw.__tkzPath || ""); } catch (e) { /* the timer below picks the screen up */ }
+        try { var fw = frame.contentWindow; fw.addEventListener("tkz-route", function (e) { setPath(e.detail || ""); }); fw.addEventListener("scroll", schedMarks, true); fw.addEventListener("scroll", placeArr, true); ["pointerdown", "keydown", "wheel", "touchstart"].forEach(function (ev) { fw.addEventListener(ev, touched, { capture: true, passive: true }); }); setPath(fw.__tkzPath || ""); } catch (e) { /* the timer below picks the screen up */ }
         render();
       });
       layer.phone.textContent = "";
@@ -680,7 +700,8 @@
     var d = h("aside", { class: "drawer", "aria-label": "Team review" });
     d.appendChild(h("div", { class: "hd" }, [
       h("div", { class: "t" }, [h("b", { text: "Team review" }), h("span", null, [h("span", { class: "dot " + (S.mode === "shared" ? "ok" : S.mode === "local" ? "warn" : ""), style: "display:inline-block;margin-right:6px;vertical-align:1px" }), S.mode === "shared" ? "Saved" : S.mode === "local" ? "Kept on this device for now" : "Connecting"])]),
-      h("button", { class: "who", type: "button", title: "Your settings and sign out", onclick: function () { S.signin = "you"; render(true); } }, [S.who.name]),
+      h("button", { class: "who", type: "button", title: "Your settings", onclick: function () { S.signin = "you"; render(true); } }, [S.who.name]),
+      h("button", { class: "btn sm", type: "button", onclick: function () { signOut(""); } }, ["Sign out"]),
       h("button", { class: "ib", type: "button", "aria-label": "Close the review panel", onclick: function () { S.open = false; saveUi(); render(true); } }, ["×"]),
     ]));
     if (S.note) d.appendChild(h("p", { class: "note", text: S.note }));
@@ -726,7 +747,7 @@
       name ? h("span", { class: "lab", text: "Your name" }) : null, name,
       h("span", { class: "lab", text: first ? "Which dashboard is yours" : "The dashboard you use most" }), sel,
       h("div", { class: "row", style: "margin-top:16px" }, [
-        first ? null : h("button", { class: "btn", type: "button", onclick: function () { call("POST", "/logout").then(function () { location.reload(); }, function () { location.reload(); }); } }, ["Sign out"]),
+        first ? null : h("button", { class: "btn", type: "button", onclick: function () { signOut(""); } }, ["Sign out"]),
         h("span", { class: "sp" }),
         first ? null : h("button", { class: "btn", type: "button", onclick: function () { S.signin = false; render(true); } }, ["Cancel"]),
         h("button", { class: "btn pri", type: "button", onclick: go }, [first ? "Start reviewing" : "Save"]),

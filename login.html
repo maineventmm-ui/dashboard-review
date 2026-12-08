@@ -37,7 +37,7 @@ button[disabled]{opacity:.6;cursor:default}
   <form id="f" autocomplete="off">
     <label for="c">Your passcode</label>
     <input id="c" name="code" inputmode="text" autocapitalize="characters" autocorrect="off" spellcheck="false" placeholder="XXXX-XXXX" maxlength="40" required>
-    <button id="b" type="submit">Open the dashboards</button>
+    <button id="b" type="submit">Sign in</button>
     <div class="err" id="e" role="alert"></div>
   </form>
   <p class="foot">Main Event team only. Don't share your passcode.</p>
@@ -46,6 +46,7 @@ button[disabled]{opacity:.6;cursor:default}
 (function () {
   var f = document.getElementById("f"), c = document.getElementById("c"), b = document.getElementById("b"), e = document.getElementById("e");
   c.focus();
+  if (/[?&]idle\b/.test(location.search)) { e.textContent = "You were signed out after a while without activity. Sign in again."; try { history.replaceState(null, "", location.pathname); } catch (x) {} }
   f.addEventListener("submit", function (ev) {
     ev.preventDefault();
     e.textContent = ""; b.disabled = true; b.textContent = "Checking…";
@@ -53,8 +54,8 @@ button[disabled]{opacity:.6;cursor:default}
       .then(function (r) { return r.json().catch(function () { return {}; }).then(function (j) { return { ok: r.ok, j: j }; }); })
       .then(function (x) {
         if (x.ok) { location.replace("/"); return; }
-        e.textContent = x.j.error || "That didn't work. Try again."; b.disabled = false; b.textContent = "Open the dashboards"; c.select();
-      }, function () { e.textContent = "Can't reach the site. Check your connection and try again."; b.disabled = false; b.textContent = "Open the dashboards"; });
+        e.textContent = x.j.error || "That didn't work. Try again."; b.disabled = false; b.textContent = "Sign in"; c.select();
+      }, function () { e.textContent = "Can't reach the site. Check your connection and try again."; b.disabled = false; b.textContent = "Sign in"; });
   });
 })();
 </script>
