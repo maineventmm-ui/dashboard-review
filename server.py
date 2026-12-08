@@ -118,6 +118,22 @@ def fingerprint(code):
     return hmac.new(SECRET, b"code:" + norm_code(code).encode(), hashlib.sha256).hexdigest()
 
 
+# Passcodes made ahead of time (tools/make_seats.py). Only a slow, salted hash of each is in seats.json.
+try:
+    _seats = json.loads(Path(os.environ.get("SEATS_FILE") or (Path(__file__).parent / "seats.json")).read_text())
+    SEAT_SALT, SEAT_ITER, SEATS = bytes.fromhex(_seats["salt"]), int(_seats["iter"]), {v: k for k, v in _seats["seats"].items()}
+except Exception:
+    SEAT_SALT, SEAT_ITER, SEATS = b"", 0, {}
+
+
+def seat_for(code):
+    """The seat a passcode made ahead of time belongs to, if nobody has taken it yet."""
+    if not SEATS or len(code) != 12:
+        return None
+    k = SEATS.get(hashlib.pbkdf2_hmac("sha256", code.encode(), SEAT_SALT, SEAT_ITER).hex())
+    return k if k and k not in store.all("seats") else None
+
+
 def new_code():
     raw = "".join(secrets.choice(ALPHABET) for _ in range(8))
     return raw[:4] + "-" + raw[4:]
@@ -272,6 +288,14 @@ async def login(request: Request):
             if k != "owner" and p.get("active", True) and hmac.compare_digest(p.get("code", ""), fp):
                 key = k
                 break
+        if not key:
+            k = seat_for(code)
+            if k:      # first use: the passcode becomes this person's, and the site asks their name
+                now = int(time.time() * 1000)
+                store.put("seats", k, {"t": now})
+                store.put("people", k, {"name": "", "dash": "organizer", "active": True, "code": fp, "made": now, "seat": True})
+                people(fresh=True)
+                key = k
     if not key:
         _tries.setdefault(ip, []).append(time.time())
         return fail("That passcode didn't match. Check it and try again." if OWNER_CODE else "This site isn't set up yet.", 401)
@@ -329,10 +353,10 @@ def clean_board(body):
 
 def state_for(key, p):
     ppl = people()
-    reviewers = {k: {"name": v.get("name") or k, "dash": v.get("dash") or "organizer"} for k, v in ppl.items() if k != "owner"}
+    reviewers = {k: {"name": v.get("name") or ("New reviewer" if v.get("seat") else k), "dash": v.get("dash") or "organizer"} for k, v in ppl.items() if k != "owner"}
     reviewers["owner"] = {"name": owner_profile()["name"], "dash": owner_profile()["dash"]}
     out = {
-        "me": {"key": key, "name": p.get("name") or key, "dash": p.get("dash") or "organizer", "owner": key == "owner", "seen": int((ppl.get("owner") or {}).get("seen") or 0) if key == "owner" else 0},
+        "me": {"key": key, "name": p.get("name") or ("" if p.get("seat") else key), "seat": bool(p.get("seat")), "dash": p.get("dash") or "organizer", "owner": key == "owner", "seen": int((ppl.get("owner") or {}).get("seen") or 0) if key == "owner" else 0},
         "reviewers": reviewers, "marks": store.all("marks"), "boards": store.all("boards"),
         "durable": store.durable and SECRET_SET,
     }
@@ -448,7 +472,7 @@ async def put_me(request: Request):
     cur = dict(people(fresh=True).get(key) or {})
     if b.get("dash") in DASHBOARDS:
         cur["dash"] = b["dash"]
-    if key == "owner" and clean_text(b.get("name"), 40).strip():
+    if (key == "owner" or cur.get("seat")) and clean_text(b.get("name"), 40).strip():
         cur["name"] = clean_text(b.get("name"), 40).strip()
     if key == "owner" and b.get("seen"):
         cur["seen"] = int(time.time() * 1000)   # everything up to now has been read

@@ -123,7 +123,7 @@
     var waiting = Object.keys(dirty).filter(function (k) { return dirty[k]; });
     if (!waiting.length) { S.mode = "shared"; S.note = ""; }
     waiting.forEach(pump);
-    if (first && lsGet("me-review-welcomed") !== S.who.key) { S.signin = "welcome"; S.open = true; }
+    if ((first && lsGet("me-review-welcomed") !== S.who.key) || (S.who.seat && !S.who.name && !S.signin)) { S.signin = "welcome"; S.open = true; }   // a passcode made ahead of time asks who is using it
     render();
   }
   function load() {
@@ -608,8 +608,9 @@
   }
   function youBox() {
     var first = S.signin === "welcome", w = S.who, sel = dashSelect(w.dash);
-    var name = w.owner ? h("input", { type: "text", "aria-label": "Your name", value: w.name, maxlength: "40" }) : null;
+    var name = w.owner || w.seat ? h("input", { type: "text", "aria-label": "Your name", value: w.name, placeholder: "First and last name", maxlength: "40" }) : null;
     function go() {
+      if (w.seat && !w.name && !name.value.trim()) { name.focus(); toast("Type your name first."); return; }
       var moved = sel.value !== w.dash, body = { dash: sel.value };
       if (name && name.value.trim()) body.name = name.value.trim().slice(0, 40);
       if (moved || (body.name && body.name !== w.name)) call("PUT", "/me", body).then(refresh, function (e) { if (e.code !== "signedout") toast("That didn't save. Try again."); });
@@ -620,7 +621,7 @@
     }
     return h("div", { class: "modal", role: "dialog", "aria-modal": "true", "aria-label": first ? "Welcome" : "Your settings" }, [h("div", { class: "box" }, [
       h("p", { class: "eyebrow", text: "Main Event dashboards · team review" }),
-      h("h2", { text: first ? "Welcome, " + w.name.split(" ")[0] : "Your settings" }),
+      h("h2", { text: first ? (w.name ? "Welcome, " + w.name.split(" ")[0] : "Welcome") : "Your settings" }),
       first ? h("p", { class: "desc", text: "Use the dashboards like you normally would. Grade each feature, say what should happen to it, comment on anything you see, and arrange the layout the way you'd want it. It saves as you go." }) : null,
       name ? h("span", { class: "lab", text: "Your name" }) : null, name,
       h("span", { class: "lab", text: "The dashboard you use most" }), sel,

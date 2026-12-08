@@ -165,6 +165,18 @@ with sync_playwright() as pw:
     txt = pr.evaluate("JSON.stringify(Object.keys(JSON.parse(localStorage.getItem('me-review-data')).boards))")
     step("The reviewer's copy has the owner's arrangement to look at", "owner__organizer-menu" in txt, txt)
 
+    # a passcode made ahead of time: the first person to use it names themselves, and it is theirs from then on
+    cs = b.new_context(viewport={"width": 390, "height": 844}, has_touch=True, is_mobile=True); ps = sign_in(cs, "seat-test-2345")
+    ps.wait_for_selector("text=Welcome", timeout=30000)
+    ps.get_by_role("button", name="Start reviewing").click(); ps.wait_for_timeout(400)
+    step("A passcode made ahead of time asks for the person's name first", ps.get_by_label("Your name").count() == 1)
+    ps.get_by_label("Your name").fill("Mya Test"); ps.get_by_role("button", name="Start reviewing").click(); ps.wait_for_timeout(2500)
+    ppl = co.request.get(BASE + "/_rv/state").json()["people"]
+    step("The owner sees them by name under People", ppl.get("seat-test01", {}).get("name") == "Mya Test" and "code" not in str(ppl.get("seat-test01")) , str(ppl.get("seat-test01"))[:160])
+    r = b.new_context().request.post(BASE + "/_rv/login", data={"code": "SEAT-TEST-2345"}); step("The same passcode signs that person back in", r.status == 200)
+    co.request.delete(BASE + "/_rv/people/seat-test01?wipe=1")
+    r = b.new_context().request.post(BASE + "/_rv/login", data={"code": "SEAT-TEST-2345"}); step("Once removed, that passcode can't be used again", r.status == 401)
+
     # access off
     co.request.delete(BASE + "/_rv/people/navi-test")
     r = cr.request.get(BASE + "/_rv/state"); step("Turning off a passcode signs that person out", r.status == 401)
