@@ -307,16 +307,6 @@ def clean_marks(body):
     return {"t": int(body.get("t") or 0), "f": out}
 
 
-def clean_pins(body):
-    out = []
-    for p in (body.get("list") or [])[:300]:
-        if not isinstance(p, dict) or not clean_text(p.get("text"), 1500).strip():
-            continue
-        out.append({"id": clean_text(p.get("id"), 24), "path": clean_text(p.get("path"), 200), "label": clean_text(p.get("label"), 80), "tag": re.sub(r"[^a-z0-9]", "", clean_text(p.get("tag"), 12).lower()),
-                    "rx": float(p.get("rx") or 0), "py": float(p.get("py") or 0), "text": clean_text(p.get("text"), 1500), "t": int(p.get("t") or 0)})
-    return {"t": int(body.get("t") or 0), "list": out}
-
-
 def clean_board(body):
     ok_card = lambda c: isinstance(c, str) and ID_RE.match(c)
     groups = []
@@ -337,10 +327,13 @@ def state_for(key, p):
     reviewers["owner"] = {"name": owner_profile()["name"], "dash": owner_profile()["dash"]}
     out = {
         "me": {"key": key, "name": p.get("name") or key, "dash": p.get("dash") or "organizer", "owner": key == "owner"},
-        "reviewers": reviewers, "marks": store.all("marks"), "pins": store.all("pins"), "boards": store.all("boards"),
+        "reviewers": reviewers, "marks": store.all("marks"), "boards": store.all("boards"),
         "durable": store.durable and SECRET_SET,
     }
-    if key == "owner":   # the owner's calls stay with the owner until they choose to share them
+    pins = store.all("pins")
+    out["sent"] = len((pins.get(key) or {}).get("list", []))
+    if key == "owner":   # what people wrote, and the owner's own calls, go to the owner only
+        out["pins"] = pins
         out["decisions"] = store.all("decisions")
         out["people"] = {k: {"name": v.get("name"), "dash": v.get("dash"), "active": v.get("active", True), "seen": v.get("seen") or 0, "made": v.get("made") or 0} for k, v in ppl.items() if k != "owner"}
     return out
@@ -375,12 +368,40 @@ async def put_marks(request: Request):
     return {"ok": True}
 
 
-@app.put("/_rv/pins")
-async def put_pins(request: Request):
+@app.post("/_rv/feedback")
+async def add_feedback(request: Request):
+    """Something a person wrote about a feature or a spot on a screen. It is kept for the owner; the writer is not sent it back."""
     key, _ = who(request)
     if not key:
         return fail("Sign in again.", 401)
-    store.put("pins", key, clean_pins(await body_of(request)))
+    b = await body_of(request)
+    text = clean_text(b.get("text"), 1500).strip()
+    if not text:
+        return fail("Write something first.")
+    fid = str(b.get("fid") or "")
+    doc = store.all("pins").get(key) or {"t": 0, "list": []}
+    if len(doc["list"]) >= 500:
+        return fail("That is a lot of comments. Ask the owner to clear some.")
+    now = int(time.time() * 1000)
+    try:
+        rx, py = float(b.get("rx") or 0), float(b.get("py") or 0)
+    except (TypeError, ValueError):
+        rx, py = 0.0, 0.0
+    doc["list"].append({"id": secrets.token_hex(6), "fid": fid if ID_RE.match(fid) and (not FEATURE_IDS or fid in FEATURE_IDS) else "", "path": clean_text(b.get("path"), 200), "spot": bool(b.get("spot")),
+                        "label": clean_text(b.get("label"), 80), "tag": re.sub(r"[^a-z0-9]", "", clean_text(b.get("tag"), 12).lower()), "rx": rx, "py": py, "text": text, "t": now})
+    doc["t"] = now
+    store.put("pins", key, doc)
+    return {"ok": True}
+
+
+@app.delete("/_rv/feedback/{key}/{pid}")
+def clear_feedback(key: str, pid: str, request: Request):
+    if not owner_only(request):
+        return fail("Only the owner clears comments.", 403)
+    doc = store.all("pins").get(key)
+    if doc:
+        doc["list"] = [p for p in doc.get("list", []) if p.get("id") != pid]
+        store.put("pins", key, doc)
     return {"ok": True}
 
 

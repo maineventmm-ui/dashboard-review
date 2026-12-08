@@ -5,8 +5,8 @@ The Main Event dashboards, with a review layer on top for the team.
 Each person signs in with their own passcode and:
 
 - uses the dashboards the way they normally would (sample data, nothing real),
-- grades each feature 1 to 5 and marks it Keep, Improve, Combine or Cut, with notes,
-- points at any spot on a screen and leaves a comment,
+- grades each feature 1 to 5 and marks it Keep, Improve, Combine or Cut,
+- taps any feature, or anything on a screen, and writes how they feel about it. Once sent it leaves their screen and goes to the owner only,
 - arranges each dashboard on a drag and drop board (sections, tabs, accordions, combine, cut, new ideas)
   and previews the result as a real menu.
 

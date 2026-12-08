@@ -49,7 +49,7 @@
     pick: false, compose: null, expand: {}, signin: false, newCode: null,
   };
   var cache = lsGet("me-review-data");
-  if (cache && cache.marks) { S.data.marks = cache.marks || {}; S.data.pins = cache.pins || {}; S.data.boards = cache.boards || {}; S.data.reviewers = cache.reviewers || {}; }
+  if (cache && cache.marks) { S.data.marks = cache.marks || {}; S.data.boards = cache.boards || {}; S.data.reviewers = cache.reviewers || {}; }
   function saveUi() { ssSet("me-review-ui", { open: S.open, tab: S.tab, fdash: S.fdash, board: S.board.open, boardId: S.board.id, preview: S.board.preview, results: S.results.open }); }
   function me() { return S.who ? S.who.key : ""; }
 
@@ -58,7 +58,7 @@
   var dirty = {}, inflight = {}, timers = {}, etag = "", loaded = false, failing = 0;
   var OFFLINE = "Can't reach the site right now. Your work is kept on this device and sends when it's back.";
   function docData(path) { var p = path.split("/"); return S.data[p[0]][p[1]]; }
-  function mirror() { lsSet("me-review-data", { marks: S.data.marks, pins: S.data.pins, boards: S.data.boards, reviewers: S.data.reviewers }); }
+  function mirror() { lsSet("me-review-data", { marks: S.data.marks, boards: S.data.boards, reviewers: S.data.reviewers }); }
   function call(method, path, body) {
     return rvFetch(API + path, { method: method, credentials: "same-origin", headers: body !== undefined ? { "Content-Type": "application/json" } : {}, body: body !== undefined ? JSON.stringify(body) : undefined }).then(function (r) {
       if (r.status === 401) { location.reload(); throw { code: "signedout" }; }
@@ -70,7 +70,6 @@
     if (!loaded || inflight[path]) return;
     var p = path.split("/"), coll = p[0], body = docData(path), req;
     if (coll === "marks") req = call("PUT", "/marks", body || { t: Date.now(), f: {} });
-    else if (coll === "pins") req = call("PUT", "/pins", body || { t: Date.now(), list: [] });
     else if (coll === "boards") req = body ? call("PUT", "/boards/" + p[1].split("__")[1], body) : call("DELETE", "/boards/" + p[1].split("__")[1]);
     else return;
     inflight[path] = true; dirty[path] = false;
@@ -92,7 +91,8 @@
     var first = !loaded; loaded = true;
     S.who = st.me; lsSet("me-review-who", st.me);
     S.data.reviewers = st.reviewers || {}; S.data.decisions = st.decisions || {}; S.data.people = st.people || {}; S.durable = st.durable !== false;
-    ["marks", "pins", "boards"].forEach(function (coll) {
+    S.data.pins = st.pins || {}; S.sent = st.sent || 0;
+    ["marks", "boards"].forEach(function (coll) {
       var next = {}, cur = S.data[coll] || {}, srv = st[coll] || {};
       Object.keys(srv).forEach(function (id) {
         var path = coll + "/" + id, body = srv[id];
@@ -137,21 +137,38 @@
   }
   function reviewed(key) { var m = S.data.marks[key]; return m && m.f ? Object.keys(m.f).filter(function (id) { return FB[id] && (m.f[id].g || m.f[id].v); }).length : 0; }
   function others(fid) {
-    return Object.keys(S.data.marks).filter(function (k) { return k !== me(); }).map(function (k) { var m = mark(fid, k); return (m.g || m.v || m.n) ? { key: k, name: nameOf(k), m: m } : null; }).filter(Boolean);
+    return Object.keys(S.data.marks).filter(function (k) { return k !== me(); }).map(function (k) { var m = mark(fid, k); return (m.g || m.v) ? { key: k, name: nameOf(k), m: m } : null; }).filter(Boolean);
   }
   function nameOf(k) { var r = S.data.reviewers[k]; return (r && r.name) || k; }
   function tally(fid) {
     var out = { n: 0, sum: 0, keep: 0, improve: 0, combine: 0, cut: 0, notes: 0 };
-    Object.keys(S.data.marks).forEach(function (k) { var m = mark(fid, k); if (m.g) { out.n++; out.sum += m.g; } if (m.v) out[m.v]++; if (m.n) out.notes++; });
+    Object.keys(S.data.marks).forEach(function (k) { var m = mark(fid, k); if (m.g) { out.n++; out.sum += m.g; } if (m.v) out[m.v]++; });
+    out.notes = feedbackFor(fid).length;
     out.avg = out.n ? out.sum / out.n : 0;
     return out;
   }
-  function myPins() { var k = me(); if (!S.data.pins[k]) S.data.pins[k] = { t: 0, list: [] }; return S.data.pins[k]; }
-  function pinsFor(path) {
+  // Written feedback goes to the owner and does not stay on the writer's screen. Only the owner is sent it back.
+  function ownerName() { return (S.data.reviewers.owner || {}).name || "the owner"; }
+  function allFeedback() {
     var out = [];
-    Object.keys(S.data.pins).forEach(function (k) { ((S.data.pins[k] || {}).list || []).forEach(function (p) { if (p.path === path) out.push({ key: k, p: p }); }); });
-    out.sort(function (a, b) { return (a.p.t || 0) - (b.p.t || 0); });
-    return out;
+    Object.keys(S.data.pins).forEach(function (k) { ((S.data.pins[k] || {}).list || []).forEach(function (p) { out.push({ key: k, p: p }); }); });
+    return out.sort(function (a, b) { return (b.p.t || 0) - (a.p.t || 0); });
+  }
+  function feedbackFor(fid) { return allFeedback().filter(function (x) { return x.p.fid === fid; }); }
+  function pinsFor(path) { return allFeedback().filter(function (x) { return x.p.spot && x.p.path === path; }).reverse(); }
+  function sendFeedback(item, done) {
+    call("POST", "/feedback", item).then(function () { S.sent = (S.sent || 0) + 1; toast("Sent to " + ownerName() + ". Thanks."); if (S.who.owner) refresh(); if (done) done(true); },
+      function (e) { if (e.code !== "signedout") toast(e.code === "network" ? "Couldn't send. Check your connection and try again." : (e.message || "Couldn't send. Try again.")); if (done) done(false); });
+  }
+  function dropFeedback(x) { call("DELETE", "/feedback/" + x.key + "/" + x.p.id).then(refresh, function (e) { toast(e.message || "That didn't work."); }); }
+  function feedbackRow(x, showWhere) {
+    var f = FB[x.p.fid];
+    return h("div", { class: "pin", "data-pin": x.p.id }, [h("div", { class: "x" }, [
+      h("div", { class: "row" }, [h("b", { text: nameOf(x.key) }), h("span", { class: "mut sm", text: ago(x.p.t) }), h("span", { class: "sp" }), h("button", { class: "ib", type: "button", title: "Clear this once you've read it", "aria-label": "Clear this comment", onclick: function () { dropFeedback(x); } }, ["×"])]),
+      showWhere || x.p.spot ? h("div", { class: "on", text: (showWhere && f ? f.title : "") + (showWhere && f && x.p.spot ? " · " : "") + (x.p.spot ? "On: " + (x.p.label || "a spot on the screen") : "") }) : null,
+      h("p", { text: x.p.text }),
+      showWhere && f ? h("button", { class: "btn sm", type: "button", style: "margin-top:6px", onclick: function () { S.results.open = false; S.open = true; S.tab = "page"; saveUi(); goTo(f.open, f.dash); render(true); } }, ["Open it"]) : null,
+    ])]);
   }
   function normPath(p) { return p === "/dashboard" ? "/dashboard/promoter" : p; }
   function pageFeature() { var p = normPath(S.path); for (var i = 0; i < F.length; i++) if (F[i]._rx && F[i]._rx.test(p)) return F[i]; return null; }
@@ -193,9 +210,10 @@
     ".w button{cursor:pointer}",
     ".w :focus-visible{outline:2px solid var(--acc);outline-offset:2px}",
     ".launch{position:fixed;right:0;top:42%;pointer-events:auto;display:flex;align-items:center;gap:8px;padding:12px 12px 12px 14px;border:1px dashed var(--acc);border-right:0;border-radius:12px 0 0 12px;background:rgba(14,17,23,.94);color:#E0F2FE;font-weight:600;box-shadow:0 10px 30px rgba(0,0,0,.5);writing-mode:vertical-rl;letter-spacing:.04em}",
+    ".launch.say{top:calc(42% + 150px);border-color:var(--gold);color:#FDE68A;padding:12px}",
     ".launch i{writing-mode:horizontal-tb;font-style:normal;background:var(--acc);color:var(--accink);border-radius:999px;padding:2px 7px;font-size:11px;font-weight:700;font-variant-numeric:tabular-nums}",
     ".drawer{position:fixed;top:0;right:0;bottom:0;width:min(408px,100vw);pointer-events:auto;display:flex;flex-direction:column;background:var(--bg);border-left:1px solid var(--line);box-shadow:-18px 0 50px rgba(0,0,0,.55)}",
-    "@media (max-width:719px){.drawer{top:auto;left:0;width:100vw;height:72vh;border-left:0;border-top:1px solid var(--line);border-radius:16px 16px 0 0;padding-bottom:env(safe-area-inset-bottom,0px)}.launch{top:auto;bottom:calc(84px + env(safe-area-inset-bottom,0px))}}",
+    "@media (max-width:719px){.drawer{top:auto;left:0;width:100vw;height:72vh;border-left:0;border-top:1px solid var(--line);border-radius:16px 16px 0 0;padding-bottom:env(safe-area-inset-bottom,0px)}.launch{top:auto;bottom:calc(200px + env(safe-area-inset-bottom,0px))}.launch.say{top:auto;bottom:calc(84px + env(safe-area-inset-bottom,0px))}}",
     ".hd{display:flex;align-items:center;gap:10px;padding:12px 14px 10px;border-bottom:1px solid var(--line)}",
     ".hd .t{flex:1;min-width:0}.hd .t b{display:block;font-size:14px;font-weight:700;letter-spacing:.01em}.hd .t span{display:block;color:var(--mut);font-size:11.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}",
     ".ib{all:unset;display:inline-flex;align-items:center;justify-content:center;width:30px;height:30px;border-radius:8px;color:var(--mut);cursor:pointer}.ib:hover{background:var(--bg3);color:var(--ink)}",
@@ -284,6 +302,7 @@
     if (S.open || S.board.open || S.results.open || S.pick || !S.who) return;
     var total = F.length, n = reviewed(me());
     layer.launch.appendChild(h("button", { class: "launch", "aria-label": "Open the review panel", onclick: function () { S.open = true; saveUi(); render(true); } }, [h("i", { text: n + "/" + total }), "Review"]));
+    layer.launch.appendChild(h("button", { class: "launch say", "aria-label": "Comment on something on this screen", onclick: function () { S.pick = true; S.pickBack = false; render(true); } }, ["Comment"]));
   }
 
   function markEditor(f, compact) {
@@ -302,16 +321,23 @@
       F.filter(function (x) { return x.dash === f.dash && x.id !== f.id; }).forEach(function (x) { var o = h("option", { value: x.id, text: x.title }); if (m.w === x.id) o.selected = true; sel.appendChild(o); });
       box.appendChild(sel);
     }
-    box.appendChild(h("span", { class: "lab", text: compact ? "Note" : "Your notes on this feature" }));
-    var ta = h("textarea", { placeholder: "What works, what doesn't, what you'd change", "aria-label": "Notes on " + f.title, value: m.n || "", oninput: function () { setMark(f.id, { n: ta.value }, true); } });
+    box.appendChild(h("span", { class: "lab", text: compact ? "Say something about it" : "How do you feel about this feature?" }));
+    var ta = h("textarea", { placeholder: "Write whatever you think. It goes to " + ownerName() + " and clears from your screen.", "aria-label": "Your feedback on " + f.title, maxlength: "1500" });
     if (compact) ta.style.minHeight = "56px";
+    var send = h("button", { class: "btn sm pri", type: "button", onclick: function () {
+      var text = ta.value.trim(); if (!text) { ta.focus(); return; }
+      send.disabled = true;
+      sendFeedback({ fid: f.id, path: normPath(S.path), text: text }, function (ok) { send.disabled = false; if (ok) { ta.value = ""; ta.blur(); render(true); } });
+    } }, ["Send"]);
     box.appendChild(ta);
-    var ot = others(f.id);
-    if (ot.length) {
-      box.appendChild(h("span", { class: "lab", text: "The team on this" }));
+    box.appendChild(h("div", { class: "row", style: "margin-top:8px" }, [h("span", { class: "sp" }), send]));
+    if (S.who.owner) {
+      var fb = feedbackFor(f.id), ot = others(f.id);
+      if (ot.length || fb.length) box.appendChild(h("span", { class: "lab", text: "What the team said (only you see this)" }));
       ot.forEach(function (o) {
-        box.appendChild(h("div", { class: "peer" }, [h("div", { class: "row" }, [h("b", { text: o.name }), o.m.g ? h("span", { class: "chip g", text: String(o.m.g) }) : null, o.m.v ? h("span", { class: "chip " + o.m.v, text: VNAME[o.m.v] + (o.m.v === "combine" && FB[o.m.w] ? " with " + FB[o.m.w].title : "") }) : null]), o.m.n ? h("p", { text: o.m.n }) : null]));
+        box.appendChild(h("div", { class: "peer" }, [h("div", { class: "row" }, [h("b", { text: o.name }), o.m.g ? h("span", { class: "chip g", text: String(o.m.g) }) : null, o.m.v ? h("span", { class: "chip " + o.m.v, text: VNAME[o.m.v] + (o.m.v === "combine" && FB[o.m.w] ? " with " + FB[o.m.w].title : "") }) : null])]));
       });
+      fb.forEach(function (x) { box.appendChild(feedbackRow(x, false)); });
     }
     return box;
   }
@@ -333,12 +359,12 @@
       });
       out.push(sc);
     }
-    var pins = pinsFor(normPath(S.path));
-    var pc = h("div", { class: "card" }, [h("div", { class: "row" }, [h("h4", { text: "Comments on a spot", style: "margin:0" }), h("span", { class: "sp" }), h("button", { class: "btn sm dash", type: "button", onclick: function () { S.pick = true; S.open = false; render(true); } }, ["+ Point at something"])])]);
-    if (!pins.length) pc.appendChild(h("p", { class: "mut sm", style: "margin-top:8px", text: "Point at any button, number or card on this screen and say what you think. Everyone sees the numbered marker." }));
-    pins.forEach(function (x, i) {
-      pc.appendChild(h("div", { class: "pin", "data-pin": x.p.id }, [h("span", { class: "num", text: String(i + 1) }), h("div", { class: "x" }, [h("div", { class: "row" }, [h("b", { text: nameOf(x.key) }), h("span", { class: "mut sm", text: ago(x.p.t) }), h("span", { class: "sp" }), x.key === me() ? h("button", { class: "ib", type: "button", title: "Delete this comment", "aria-label": "Delete this comment", onclick: function () { var d = myPins(); d.list = d.list.filter(function (q) { return q.id !== x.p.id; }); d.t = Date.now(); save("pins/" + me()); render(true); } }, ["×"]) : null]), h("div", { class: "on", text: "On: " + (x.p.label || "this screen") }), h("p", { text: x.p.text })])]));
-    });
+    var pc = h("div", { class: "card" }, [h("h4", { text: "Comment on anything you see" }), h("p", { class: "mut sm", text: "Tap any button, number or card on this screen and write what you think. It goes to " + ownerName() + " and doesn't stay on your screen." + (S.sent ? " You've sent " + S.sent + " so far." : "") }), h("button", { class: "btn dash", type: "button", style: "display:flex;margin-top:10px", onclick: function () { S.pick = true; S.pickBack = true; S.open = false; render(true); } }, ["Tap something to comment"])]);
+    if (S.who.owner) {
+      var here = allFeedback().filter(function (x) { return x.p.path === normPath(S.path) && (x.p.spot || !f || x.p.fid !== f.id); });
+      if (here.length) pc.appendChild(h("span", { class: "lab", text: "On this screen (only you see this)" }));
+      pinsFor(normPath(S.path)).forEach(function (x, i) { var row = feedbackRow(x, false); row.insertBefore(h("span", { class: "num", text: String(i + 1) }), row.firstChild); pc.appendChild(row); });
+    }
     out.push(pc);
     return out;
   }
@@ -405,13 +431,12 @@
       F.filter(function (f) { return f.dash === d.id; }).forEach(function (f) {
         var t = tally(f.id); if (!t.n && !t.keep && !t.improve && !t.combine && !t.cut && !t.notes) return;
         lines.push("  " + f.title + ": " + (t.n ? "avg " + t.avg.toFixed(1) + " from " + t.n : "no grade") + (t.keep ? ", keep " + t.keep : "") + (t.improve ? ", improve " + t.improve : "") + (t.combine ? ", combine " + t.combine : "") + (t.cut ? ", cut " + t.cut : ""));
-        Object.keys(S.data.marks).forEach(function (k) { var m = mark(f.id, k); if (m.n) lines.push("     " + nameOf(k) + ": " + m.n.replace(/\s+/g, " ")); });
+        feedbackFor(f.id).forEach(function (x) { lines.push("     " + nameOf(x.key) + (x.p.spot ? " (on \"" + (x.p.label || "") + "\")" : "") + ": " + String(x.p.text).replace(/\s+/g, " ")); });
       });
       lines.push("");
     });
-    var pl = [];
-    Object.keys(S.data.pins).forEach(function (k) { ((S.data.pins[k] || {}).list || []).forEach(function (p) { pl.push("  " + p.path + " · on \"" + (p.label || "") + "\" · " + nameOf(k) + ": " + String(p.text).replace(/\s+/g, " ")); }); });
-    if (pl.length) { lines.push("COMMENTS ON A SPOT"); lines = lines.concat(pl); }
+    var loose = allFeedback().filter(function (x) { return !FB[x.p.fid]; });
+    if (loose.length) { lines.push("OTHER SCREENS"); loose.forEach(function (x) { lines.push("  " + x.p.path + " · " + nameOf(x.key) + ": " + String(x.p.text).replace(/\s+/g, " ")); }); }
     return lines.join("\n");
   }
   function tabTeam() {
@@ -434,12 +459,18 @@
       var open = !!S.expand["t-" + r.f.id];
       var row = h("div", { class: "tr" }, [h("button", { type: "button", "aria-expanded": open ? "true" : "false", onclick: function () { S.expand["t-" + r.f.id] = !open; render(true); } }, [h("span", { class: "tt" }, [h("b", { text: r.f.title }), h("span", { text: (DASH[r.f.dash] || {}).name })]), r.t.keep ? h("span", { class: "chip keep", text: "Keep " + r.t.keep }) : null, r.t.improve ? h("span", { class: "chip improve", text: "Improve " + r.t.improve }) : null, r.t.combine ? h("span", { class: "chip combine", text: "Combine " + r.t.combine }) : null, r.t.cut ? h("span", { class: "chip cut", text: "Cut " + r.t.cut }) : null, h("span", { class: "avg", text: r.t.n ? r.t.avg.toFixed(1) : "–" })])]);
       if (open) {
-        Object.keys(S.data.marks).forEach(function (k) { var m = mark(r.f.id, k); if (!(m.g || m.v || m.n)) return; row.appendChild(h("div", { class: "peer", style: "padding-left:4px" }, [h("div", { class: "row" }, [h("b", { text: nameOf(k) }), m.g ? h("span", { class: "chip g", text: String(m.g) }) : null, m.v ? h("span", { class: "chip " + m.v, text: VNAME[m.v] + (m.v === "combine" && FB[m.w] ? " with " + FB[m.w].title : "") }) : null]), m.n ? h("p", { text: m.n }) : null])); });
+        Object.keys(S.data.marks).forEach(function (k) { var m = mark(r.f.id, k); if (!(m.g || m.v)) return; row.appendChild(h("div", { class: "peer", style: "padding-left:4px" }, [h("div", { class: "row" }, [h("b", { text: nameOf(k) }), m.g ? h("span", { class: "chip g", text: String(m.g) }) : null, m.v ? h("span", { class: "chip " + m.v, text: VNAME[m.v] + (m.v === "combine" && FB[m.w] ? " with " + FB[m.w].title : "") }) : null])])); });
+        feedbackFor(r.f.id).forEach(function (x) { row.appendChild(feedbackRow(x, false)); });
         row.appendChild(h("button", { class: "btn sm", type: "button", style: "margin-top:8px", onclick: function () { S.tab = "page"; goTo(r.f.open, r.f.dash); render(true); } }, ["Open this feature"]));
       }
       tc.appendChild(row);
     });
     out.push(tc);
+    if (S.who.owner) {
+      var all = allFeedback(), lc = h("div", { class: "card" }, [h("h4", { text: "What people wrote · " + all.length }), all.length ? null : h("p", { class: "mut sm", text: "Nothing yet. Everything the team writes lands here, newest first. Only you see it." })]);
+      all.slice(0, 40).forEach(function (x) { lc.appendChild(feedbackRow(x, true)); });
+      out.splice(1, 0, lc);
+    }
     return out;
   }
 
@@ -575,11 +606,11 @@
   }
   function csvCell(v) { v = String(v == null ? "" : v); if (/^[=+\-@]/.test(v)) v = "'" + v; return '"' + v.replace(/"/g, '""') + '"'; }
   function downloadCsv() {
-    var keys = Object.keys(S.data.marks), head = ["Feature", "Dashboard", "Area", "Page", "Average grade", "Grades", "Keep", "Improve", "Combine", "Cut"].concat(S.who.owner ? ["Decision", "Decision note"] : [], keys.map(nameOf));
+    var keys = Object.keys(S.data.marks).concat(Object.keys(S.data.pins).filter(function (k) { return !S.data.marks[k]; })), head = ["Feature", "Dashboard", "Area", "Page", "Average grade", "Grades", "Keep", "Improve", "Combine", "Cut"].concat(S.who.owner ? ["Decision", "Decision note"] : [], keys.map(nameOf));
     var lines = [head.map(csvCell).join(",")];
     F.forEach(function (f) {
       var t = tally(f.id), d = S.data.decisions[f.id] || {};
-      var row = [f.title, (DASH[f.dash] || {}).name, f.area, f.page, t.n ? t.avg.toFixed(1) : "", t.n, t.keep, t.improve, t.combine, t.cut].concat(S.who.owner ? [DNAME[d.d] || "", d.n || ""] : [], keys.map(function (k) { var m = mark(f.id, k); return [m.g ? m.g + " of 5" : "", m.v ? VNAME[m.v] + (m.v === "combine" && FB[m.w] ? " with " + FB[m.w].title : "") : "", m.n || ""].filter(Boolean).join(" · "); }));
+      var row = [f.title, (DASH[f.dash] || {}).name, f.area, f.page, t.n ? t.avg.toFixed(1) : "", t.n, t.keep, t.improve, t.combine, t.cut].concat(S.who.owner ? [DNAME[d.d] || "", d.n || ""] : [], keys.map(function (k) { var m = mark(f.id, k); return [m.g ? m.g + " of 5" : "", m.v ? VNAME[m.v] + (m.v === "combine" && FB[m.w] ? " with " + FB[m.w].title : "") : "", feedbackFor(f.id).filter(function (x) { return x.key === k; }).map(function (x) { return x.p.text; }).join(" | ")].filter(Boolean).join(" · "); }));
       lines.push(row.map(csvCell).join(","));
     });
     try {
@@ -598,7 +629,7 @@
     var q = h("input", { type: "text", placeholder: "Search", "aria-label": "Search features", value: R.q, oninput: function () { R.q = q.value; drawBody(); } });
     var decided = Object.keys(S.data.decisions).filter(function (k) { return S.data.decisions[k].d; }).length;
     var head = h("div", { class: "bh" }, [h("h2", { text: "Results" }), ds, sh, so, q, h("span", { class: "sp" }), owner ? h("span", { class: "mut sm", text: decided + " of " + F.length + " decided" }) : null, h("button", { class: "btn sm", type: "button", onclick: downloadCsv }, ["Download CSV"]), h("button", { class: "btn sm pri", type: "button", onclick: function () { R.open = false; S.open = true; S.tab = "team"; saveUi(); render(true); } }, ["Done"])]);
-    var cols = ["Feature", "Grade", "Keep", "Improve", "Combine", "Cut", "Notes"].concat(owner ? ["Your decision"] : []);
+    var cols = ["Feature", "Grade", "Keep", "Improve", "Combine", "Cut", "Comments"].concat(owner ? ["Your decision"] : []);
     var tb = h("tbody"), table = h("table", { class: "rt" }, [h("thead", null, [h("tr", null, cols.map(function (c, i) { return h("th", { scope: "col", class: i > 0 && i < 7 ? "n" : "", text: c }); }))]), tb]);
     function drawBody() {
       rows = resultRows(); tb.textContent = "";
@@ -620,7 +651,8 @@
         tb.appendChild(tr);
         if (open) {
           var cell = h("td", { colspan: String(cols.length) }, [h("p", { class: "mut sm", style: "padding:8px 0 2px", text: f.desc })]), any = false;
-          Object.keys(S.data.marks).forEach(function (k) { var m = mark(f.id, k); if (!(m.g || m.v || m.n)) return; any = true; cell.appendChild(h("div", { class: "peer" }, [h("div", { class: "row" }, [h("b", { text: nameOf(k) }), m.g ? h("span", { class: "chip g", text: String(m.g) }) : null, m.v ? h("span", { class: "chip " + m.v, text: VNAME[m.v] + (m.v === "combine" && FB[m.w] ? " with " + FB[m.w].title : "") }) : null]), m.n ? h("p", { text: m.n }) : null])); });
+          Object.keys(S.data.marks).forEach(function (k) { var m = mark(f.id, k); if (!(m.g || m.v)) return; any = true; cell.appendChild(h("div", { class: "peer" }, [h("div", { class: "row" }, [h("b", { text: nameOf(k) }), m.g ? h("span", { class: "chip g", text: String(m.g) }) : null, m.v ? h("span", { class: "chip " + m.v, text: VNAME[m.v] + (m.v === "combine" && FB[m.w] ? " with " + FB[m.w].title : "") }) : null])])); });
+          feedbackFor(f.id).forEach(function (x) { any = true; cell.appendChild(feedbackRow(x, false)); });
           if (!any) cell.appendChild(h("p", { class: "mut sm", text: "Nobody has reviewed this one yet." }));
           cell.appendChild(h("button", { class: "btn sm", type: "button", style: "margin-top:8px", onclick: function () { R.open = false; S.open = true; S.tab = "page"; saveUi(); goTo(f.open, f.dash); render(true); } }, ["Open this feature"]));
           tb.appendChild(h("tr", { class: "x" }, [cell]));
@@ -682,23 +714,25 @@
       S.compose = { label: L.label, tag: L.tag, x: e.clientX, y: e.clientY, rect: { l: rc.left, t: rc.top, w: rc.width, h: rc.height } };
       render(true);
     } });
-    return [catcher, h("div", { class: "hint" }, ["Click the thing you want to comment on", h("button", { type: "button", onclick: function () { S.pick = false; S.open = true; render(true); } }, ["Cancel"])])];
+    return [catcher, h("div", { class: "hint" }, ["Tap the thing you want to talk about", h("button", { type: "button", onclick: function () { S.pick = false; S.open = !!S.pickBack; render(true); } }, ["Cancel"])])];
   }
   function composeLayer() {
     var c = S.compose, r = c.rect;
     var left = Math.max(12, Math.min(window.innerWidth - 312, c.x - 150)), top = c.y + 18;
     if (top > window.innerHeight - 220) top = Math.max(12, c.y - 210);
     var ta = h("textarea", { placeholder: "What do you think of this?", "aria-label": "Your comment" });
+    var pf = pageFeature();
     function saveIt() {
       var text = ta.value.trim(); if (!text) { ta.focus(); return; }
-      var d = myPins(); d.list.push({ id: uid(), path: normPath(S.path), label: c.label, tag: c.tag, rx: c.x / window.innerWidth, py: c.y + window.scrollY, text: text.slice(0, 1500), t: Date.now() });
-      d.t = Date.now(); save("pins/" + me());
-      S.compose = null; S.open = true; S.tab = "page"; saveUi(); render(true); toast("Comment saved");
+      sendFeedback({ fid: pf ? pf.id : "", path: normPath(S.path), spot: true, label: c.label, tag: c.tag, rx: c.x / window.innerWidth, py: c.y + window.scrollY, text: text.slice(0, 1500) }, function (ok) {
+        if (!ok) return;
+        S.compose = null; S.open = !!S.pickBack; saveUi(); render(true);
+      });
     }
     setTimeout(function () { ta.focus(); }, 30);
     return [
       h("div", { class: "ring", style: "left:" + (r.l - 4) + "px;top:" + (r.t - 4) + "px;width:" + (r.w + 8) + "px;height:" + (r.h + 8) + "px" }),
-      h("div", { class: "pop", style: "left:" + left + "px;top:" + top + "px", role: "dialog", "aria-label": "Comment on this spot" }, [h("p", { class: "mut sm", style: "margin-bottom:6px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis", text: "On: " + (c.label || "this spot") }), ta, h("div", { class: "row", style: "margin-top:8px" }, [h("span", { class: "sp" }), h("button", { class: "btn sm", type: "button", onclick: function () { S.compose = null; S.open = true; render(true); } }, ["Cancel"]), h("button", { class: "btn sm pri", type: "button", onclick: saveIt }, ["Save comment"])])]),
+      h("div", { class: "pop", style: "left:" + left + "px;top:" + top + "px", role: "dialog", "aria-label": "Comment on this spot" }, [h("p", { class: "mut sm", style: "margin-bottom:6px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis", text: "On: " + (c.label || "this spot") }), ta, h("div", { class: "row", style: "margin-top:8px" }, [h("span", { class: "sp" }), h("button", { class: "btn sm", type: "button", onclick: function () { S.compose = null; S.open = !!S.pickBack; render(true); } }, ["Cancel"]), h("button", { class: "btn sm pri", type: "button", onclick: saveIt }, ["Send"])])]),
     ];
   }
 
@@ -872,7 +906,7 @@
   window.addEventListener("keydown", function (e) {
     if (e.key !== "Escape") return;
     if (menuEl) { closeMenu(); return; }
-    if (S.pick) { S.pick = false; S.open = true; render(true); } else if (S.compose) { S.compose = null; S.open = true; render(true); }
+    if (S.pick) { S.pick = false; S.open = !!S.pickBack; render(true); } else if (S.compose) { S.compose = null; S.open = !!S.pickBack; render(true); }
   });
   function start() {
     document.body.appendChild(host);
