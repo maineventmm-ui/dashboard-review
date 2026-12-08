@@ -357,7 +357,7 @@ def state_for(key, p):
     reviewers["owner"] = {"name": owner_profile()["name"], "dash": owner_profile()["dash"]}
     out = {
         "me": {"key": key, "name": p.get("name") or ("" if p.get("seat") else key), "seat": bool(p.get("seat")), "dash": p.get("dash") or "organizer", "owner": key == "owner", "seen": int((ppl.get("owner") or {}).get("seen") or 0) if key == "owner" else 0},
-        "reviewers": reviewers, "marks": store.all("marks"), "boards": store.all("boards"),
+        "reviewers": reviewers, "marks": store.all("marks"), "boards": store.all("boards"), "screens": store.all("screens"),
         "durable": store.durable and SECRET_SET,
     }
     pins = store.all("pins")
@@ -400,6 +400,36 @@ async def put_marks(request: Request):
     for fid, m in doc["f"].items():     # when each grade or call last changed, by this site's clock
         m["s"] = old[fid].get("s", 0) if fid in old and same(old[fid], m) else now
     store.put("marks", key, doc)
+    return {"ok": True}
+
+
+def clean_screens(body):
+    """Each person's order of the sections on a screen: per version (d desktop, m phone), per page, per group."""
+    out = {"t": int(body.get("t") or 0)}
+    for v in ("d", "m"):
+        pages = {}
+        for path, groups in list((body.get(v) or {}).items())[:300]:
+            if not isinstance(groups, dict) or not isinstance(path, str) or len(path) > 200 or "$" in path or "." in path:
+                continue
+            g2 = {}
+            for gk, g in list(groups.items())[:20]:
+                o = g.get("o") if isinstance(g, dict) else None
+                if re.fullmatch(r"g\d{1,2}", str(gk)) and isinstance(o, list) and 2 <= len(o) <= 60 and sorted(o) == list(range(len(o))) and g.get("n") == len(o):
+                    g2[gk] = {"n": len(o), "o": o}
+            if g2:
+                pages[path] = g2
+        out[v] = pages
+    return out
+
+
+@app.put("/_rv/screens")
+async def put_screens(request: Request):
+    key, _ = who(request)
+    if not key:
+        return fail("Sign in again.", 401)
+    doc = clean_screens(await body_of(request))
+    doc["s"] = int(time.time() * 1000)
+    store.put("screens", key, doc)
     return {"ok": True}
 
 
@@ -546,7 +576,7 @@ def remove_person(key: str, request: Request, wipe: int = 0):
     if not p or key == "owner":
         return fail("No such person.", 404)
     if wipe:   # the person and everything they wrote
-        store.delete("people", key); store.delete("marks", key); store.delete("pins", key)
+        store.delete("people", key); store.delete("marks", key); store.delete("pins", key); store.delete("screens", key)
         for bid in list(store.all("boards")):
             if bid.startswith(key + "__"):
                 store.delete("boards", bid)

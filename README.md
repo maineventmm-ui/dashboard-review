@@ -2,6 +2,8 @@
 
 The Main Event dashboards, with a review layer on top for the team.
 
+Only the dashboards are here. The public site's top bar is hidden and its pages send you back to a dashboard.
+
 Each person signs in with their own passcode and:
 
 - uses the dashboards the way they normally would (sample data, nothing real),
@@ -10,6 +12,8 @@ Each person signs in with their own passcode and:
 - reviews two versions, Desktop and Phone. On a phone the site shows the phone version. On a computer a switch
   shows the phone version in a phone sized frame. Grades, calls, decisions and layouts are kept for each version.
   The phone version starts as a copy of the desktop one and keeps its own once it is changed,
+- moves whole sections around on the live screen (drag a section by its tag, or tap its arrows). The order is
+  kept per screen, per person, for Desktop and for Phone, and the owner can look at anyone's,
 - arranges each dashboard on a drag and drop board (sections, tabs, accordions, combine, cut, new ideas)
   and previews the result as a real menu.
 

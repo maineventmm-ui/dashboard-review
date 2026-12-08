@@ -165,6 +165,38 @@ with sync_playwright() as pw:
     txt = pr.evaluate("JSON.stringify(Object.keys(JSON.parse(localStorage.getItem('me-review-data')).boards))")
     step("The reviewer's copy has the owner's arrangement to look at", "owner__organizer-menu" in txt, txt)
 
+    # moving whole sections on the live screen, and only the dashboards are here
+    SR = "document.querySelector('#me-review').shadowRoot"
+    LEFT = """(lab)=>{let out=null;const walk=(R)=>{R.querySelectorAll('h1,h2,h3,h4,b').forEach(h=>{if(out===null&&h.textContent.replace(/\\s+/g,' ').trim().startsWith(lab)){let c=h;for(let i=0;i<6&&c;i++){const r=c.getBoundingClientRect();if(r.width>250&&r.height>150){out=Math.round(r.left);break}c=c.parentElement}}});R.querySelectorAll('*').forEach(e=>{if(e.shadowRoot&&e.id!=='me-review')walk(e.shadowRoot)})};walk(document.getElementById('root'));return out}"""
+    ca = b.new_context(viewport={"width": 1440, "height": 900}); pa = sign_in(ca, OWNER)
+    pa.get_by_role("button", name="Start reviewing").click(); pa.wait_for_timeout(2500)
+    step("The public site's top bar is not shown", pa.evaluate("(()=>{const h=document.querySelector('#root header.sb2');return !h||getComputedStyle(h).display==='none'})()"))
+    pa.get_by_role("button", name="Close the review panel").click(); pa.wait_for_timeout(300)
+    before = [pa.evaluate(LEFT, "Recent buyers"), pa.evaluate(LEFT, "Next payout")]
+    pa.get_by_role("button", name="Move the sections of this screen around").click(); pa.wait_for_timeout(800)
+    step("Every section of the home screen gets a tag to move it by", pa.evaluate(SR + ".querySelectorAll('.ah').length") >= 6)
+    src = pa.evaluate("(()=>{const h=[..." + SR + ".querySelectorAll('.ah')].find(e=>e.textContent.includes('Next payout'));const r=h.getBoundingClientRect();return [r.left+20,r.top+12]})()")
+    tg = pa.evaluate("(()=>{const h=[..." + SR + ".querySelectorAll('.ah')].find(e=>e.textContent.includes('Recent buyers'));const r=h.getBoundingClientRect();return [r.left+60,r.top+140]})()")
+    pa.mouse.move(src[0], src[1]); pa.mouse.down(); pa.mouse.move(src[0] - 40, src[1] + 30, steps=4); pa.mouse.move(tg[0], tg[1], steps=10); pa.wait_for_timeout(200); pa.mouse.up(); pa.wait_for_timeout(1500)
+    after = [pa.evaluate(LEFT, "Recent buyers"), pa.evaluate(LEFT, "Next payout")]
+    step("Dragging a section moves it on the page", before[0] < before[1] and after[1] < after[0], str([before, after]))
+    pa.screenshot(path=SHOTS + "/dr-arrange.png")
+    pa.get_by_role("button", name="Done").click(); pa.wait_for_timeout(400)
+    sc = co.request.get(BASE + "/_rv/state").json()["screens"].get("owner", {})
+    step("The new order is saved for that screen, desktop version", sc.get("d", {}).get("/dashboard/promoter", {}).get("g0", {}).get("o", [])[:3] == [0, 2, 1] and not sc.get("m"), str(sc)[:200])
+    pa.reload(); pa.wait_for_timeout(5000)
+    step("It is still that way after a reload", pa.evaluate(LEFT, "Next payout") < pa.evaluate(LEFT, "Recent buyers"))
+    pa.evaluate("window.__tkzNavigate('/events/rnb-only-atl')"); pa.wait_for_timeout(1500)
+    step("A page from the public site sends you back to the dashboards", pa.evaluate("window.__tkzPath") == "/dashboard/promoter" and "only has the dashboards" in pa.evaluate(SR + ".textContent"))
+    pr.reload(); pr.wait_for_timeout(5000)
+    if pr.get_by_role("button", name="Close the review panel").count(): pr.get_by_role("button", name="Close the review panel").click(); pr.wait_for_timeout(300)
+    pr.get_by_role("button", name="Move the sections of this screen around").click(); pr.wait_for_timeout(900)
+    n = pr.evaluate(SR + ".querySelectorAll('.ah').length")
+    pr.evaluate(SR + ".querySelectorAll('.ah')[2].querySelectorAll('button')[0].click()"); pr.wait_for_timeout(1500)
+    scn = co.request.get(BASE + "/_rv/state").json()["screens"].get("navi-test", {})
+    step("On a phone the sections move with their arrows, saved as the phone version", n >= 5 and bool(scn.get("m", {}).get("/dashboard/promoter")) and not scn.get("d"), str([n, scn])[:200])
+    pr.screenshot(path=SHOTS + "/dr-arrange-phone.png")
+
     # a passcode made ahead of time: the first person to use it names themselves, and it is theirs from then on
     cs = b.new_context(viewport={"width": 390, "height": 844}, has_touch=True, is_mobile=True); ps = sign_in(cs, "seat-test-2345")
     ps.wait_for_selector("text=Welcome", timeout=30000)

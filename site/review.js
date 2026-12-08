@@ -6,10 +6,6 @@
    each. The phone version starts as a copy of the desktop one and keeps its own once somebody changes it. */
 (function () {
   "use strict";
-  var EMBED = false;
-  try { EMBED = window.parent !== window && !!window.parent.__RV_HOST; } catch (e) { /* somebody else's frame */ }
-  if (EMBED) return;          // inside the phone frame the dashboards run alone; the panel outside drives them
-  window.__RV_HOST = true;
   var DATA = window.__REVIEW_DATA || { features: [], boards: [], dash: [] };
   var F = DATA.features, FB = {}, DASH = {}, BOARD = {};
   F.forEach(function (f) { FB[f.id] = f; f._rx = f.rx ? new RegExp(f.rx) : null; });
@@ -18,6 +14,33 @@
   var VERDICT = [["keep", "Keep"], ["improve", "Improve"], ["combine", "Combine"], ["cut", "Cut"]];
   var VNAME = { keep: "Keep", improve: "Improve", combine: "Combine", cut: "Cut" };
   var KINDS = [["section", "Section"], ["tab", "Tab"], ["accordion", "Accordion"]];
+
+  // ---------- this site is only the dashboards: the public site's header and pages are left out ----------
+  var ALLOW = {};
+  F.forEach(function (f) { var seg = String(f.open || f.page || "").split("/")[1]; if (seg && seg !== "events") ALLOW[seg] = 1; });
+  function onSite(p) { p = String(p || ""); if (ALLOW[p.split("/")[1] || ""]) return true; for (var i = 0; i < F.length; i++) if (F[i]._rx && F[i]._rx.test(p)) return true; return false; }
+  (function () {
+    var st = document.createElement("style"), last = "";
+    st.textContent = "#root header.sb2{display:none!important}html.me-rv-away #root{visibility:hidden}";
+    document.head.appendChild(st);
+    function check(p) {
+      if (!p) return;
+      if (onSite(p)) { last = p; document.documentElement.classList.remove("me-rv-away"); return; }
+      document.documentElement.classList.add("me-rv-away");
+      var home = last || (window.__tkzRole && window.__tkzRole() === "promoter" ? "/dashboard/creator" : "/dashboard/promoter");
+      setTimeout(function () {
+        if (window.__tkzNavigate) window.__tkzNavigate(home);
+        try { var say = window.__rvToast || (window.parent !== window && window.parent.__rvToast); if (say) say("That page is part of the public site. This site only has the dashboards."); } catch (e) { /* no panel to say it in */ }
+      }, 0);
+    }
+    window.addEventListener("tkz-route", function (e) { check(e.detail || ""); });
+    check(window.__tkzPath || "");
+  })();
+
+  var EMBED = false;
+  try { EMBED = window.parent !== window && !!window.parent.__RV_HOST; } catch (e) { /* somebody else's frame */ }
+  if (EMBED) return;          // inside the phone frame the dashboards run alone; the panel outside drives them
+  window.__RV_HOST = true;
 
   // ---------- small helpers ----------
   function lsGet(k) { try { return JSON.parse(localStorage.getItem(k) || "null"); } catch (e) { return null; } }
@@ -49,7 +72,7 @@
     who: lsGet("me-review-who"), open: !!ui.open, tab: ui.tab || "page", path: window.__tkzPath || "",
     q: "", fdash: ui.fdash || "mine", todo: false, sort: "low",
     mode: "connecting", note: "", durable: true,
-    data: { reviewers: {}, marks: {}, pins: {}, boards: {}, decisions: {}, people: {} },
+    data: { reviewers: {}, marks: {}, pins: {}, boards: {}, screens: {}, decisions: {}, people: {} },
     board: { open: !!ui.board, id: ui.boardId || "organizer-menu", whose: "", preview: !!ui.preview, ptab: 0, acc: {} },
     results: { open: !!ui.results, dash: "all", show: "", q: "", sort: "low" },
     pick: false, compose: null, expand: {}, signin: false, newCode: null,
@@ -63,7 +86,7 @@
   function view() { return narrow() && !(S.results.open || S.board.open) ? "m" : S.view; }
   function vk(id, v) { return (v || view()) === "m" ? id + VS : id; }
   var cache = lsGet("me-review-data");
-  if (cache && cache.marks) { S.data.marks = cache.marks || {}; S.data.boards = cache.boards || {}; S.data.reviewers = cache.reviewers || {}; }
+  if (cache && cache.marks) { S.data.marks = cache.marks || {}; S.data.boards = cache.boards || {}; S.data.screens = cache.screens || {}; S.data.reviewers = cache.reviewers || {}; }
   function saveUi() { ssSet("me-review-ui", { open: S.open, tab: S.tab, fdash: S.fdash, board: S.board.open, boardId: S.board.id, preview: S.board.preview, results: S.results.open, view: S.view }); }
   function me() { return S.who ? S.who.key : ""; }
 
@@ -72,7 +95,7 @@
   var dirty = {}, inflight = {}, timers = {}, etag = "", loaded = false, failing = 0;
   var OFFLINE = "Can't reach the site right now. Your work is kept on this device and sends when it's back.";
   function docData(path) { var p = path.split("/"); return S.data[p[0]][p[1]]; }
-  function mirror() { lsSet("me-review-data", { marks: S.data.marks, boards: S.data.boards, reviewers: S.data.reviewers }); }
+  function mirror() { lsSet("me-review-data", { marks: S.data.marks, boards: S.data.boards, screens: S.data.screens, reviewers: S.data.reviewers }); }
   function call(method, path, body) {
     return rvFetch(API + path, { method: method, credentials: "same-origin", headers: body !== undefined ? { "Content-Type": "application/json" } : {}, body: body !== undefined ? JSON.stringify(body) : undefined }).then(function (r) {
       if (r.status === 401) { location.reload(); throw { code: "signedout" }; }
@@ -84,6 +107,7 @@
     if (!loaded || inflight[path]) return;
     var p = path.split("/"), coll = p[0], body = docData(path), req;
     if (coll === "marks") req = call("PUT", "/marks", body || { t: Date.now(), f: {} });
+    else if (coll === "screens") req = call("PUT", "/screens", body || { t: Date.now(), d: {}, m: {} });
     else if (coll === "boards") req = body ? call("PUT", "/boards/" + p[1].split("__")[1], body) : call("DELETE", "/boards/" + p[1].split("__")[1]);
     else return;
     inflight[path] = true; dirty[path] = false;
@@ -106,7 +130,7 @@
     S.who = st.me; lsSet("me-review-who", st.me);
     S.data.reviewers = st.reviewers || {}; S.data.decisions = st.decisions || {}; S.data.people = st.people || {}; S.durable = st.durable !== false;
     S.data.pins = st.pins || {}; S.sent = st.sent || 0; S.seen = (st.me && st.me.seen) || 0;
-    ["marks", "boards"].forEach(function (coll) {
+    ["marks", "boards", "screens"].forEach(function (coll) {
       var next = {}, cur = S.data[coll] || {}, srv = st[coll] || {};
       Object.keys(srv).forEach(function (id) {
         var path = coll + "/" + id, body = srv[id];
@@ -183,6 +207,7 @@
     if (!S.who || !S.who.owner) return out;
     allFeedback().forEach(function (x) { if (x.key !== me() && isNew(x.p.t)) { out.comments++; out.people[x.key] = 1; if (x.p.fid) out.fids[x.p.fid] = 1; } });
     Object.keys(S.data.marks).forEach(function (k) { if (k === me()) return; var f = (S.data.marks[k] || {}).f || {}; Object.keys(f).forEach(function (id) { if (isNew(f[id].s || f[id].t)) { out.grades++; out.people[k] = 1; out.fids[id.slice(-VS.length) === VS ? id.slice(0, -VS.length) : id] = 1; } }); });
+    Object.keys(S.data.screens).forEach(function (k) { if (k !== me() && isNew((S.data.screens[k] || {}).s)) { out.layouts++; out.people[k] = 1; } });
     Object.keys(S.data.boards).forEach(function (k) { var p = bparts(k); if (p.who !== me() && isNew((S.data.boards[k] || {}).s || (S.data.boards[k] || {}).t)) { out.layouts++; out.people[p.who] = 1; } });
     out.n = out.comments + out.grades + out.layouts;
     return out;
@@ -245,11 +270,15 @@
     ".w button{cursor:pointer}",
     ".w :focus-visible{outline:2px solid var(--acc);outline-offset:2px}",
     ".launch{position:fixed;right:0;top:42%;pointer-events:auto;display:flex;align-items:center;gap:8px;padding:12px 12px 12px 14px;border:1px dashed var(--acc);border-right:0;border-radius:12px 0 0 12px;background:rgba(14,17,23,.94);color:#E0F2FE;font-weight:600;box-shadow:0 10px 30px rgba(0,0,0,.5);writing-mode:vertical-rl;letter-spacing:.04em}",
-    ".launch.say{top:calc(42% + 150px);border-color:var(--gold);color:#FDE68A;padding:12px}",
+    ".launch.say{top:calc(42% + 150px);border-color:var(--gold);color:#FDE68A;padding:12px}.launch.arr{top:calc(42% + 262px);border-color:var(--ok);color:#A7F3D0;padding:12px}",
+    ".aw{position:fixed;overflow:hidden;pointer-events:none}.af{position:absolute;box-sizing:border-box;border:2px dashed var(--acc);border-radius:14px;background:rgba(56,189,248,.05);pointer-events:none}.af.src{opacity:.45}.af.tgt{border-style:solid;background:rgba(56,189,248,.16)}.af.l{border-left:7px solid var(--gold)}.af.r{border-right:7px solid var(--gold)}.af.t{border-top:7px solid var(--gold)}.af.b{border-bottom:7px solid var(--gold)}",
+    ".ah{position:absolute;left:8px;pointer-events:auto;display:flex;align-items:center;gap:5px;max-width:calc(100% - 16px);background:var(--acc);color:var(--accink);border-radius:999px;padding:4px 5px 4px 10px;font-weight:700;font-size:12px;cursor:grab;touch-action:none;user-select:none;-webkit-user-select:none;box-shadow:0 6px 18px rgba(0,0,0,.45)}.ah span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.ah button{all:unset;cursor:pointer;flex:none;width:26px;height:26px;border-radius:999px;background:rgba(3,18,27,.18);text-align:center;font-weight:800;font-size:14px}.ah button[disabled]{opacity:.3;cursor:default}",
+    ".ag{position:fixed;pointer-events:none;background:var(--gold);color:#201400;font-weight:800;font-size:12px;padding:6px 11px;border-radius:999px;box-shadow:0 10px 26px rgba(0,0,0,.5);max-width:240px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}",
+    ".abar{position:fixed;left:50%;bottom:calc(14px + env(safe-area-inset-bottom,0px));transform:translateX(-50%);pointer-events:auto;display:flex;align-items:center;gap:10px;max-width:calc(100vw - 20px);background:rgba(14,17,23,.97);border:1px solid var(--acc);border-radius:14px;padding:9px 10px 9px 14px;box-shadow:0 14px 40px rgba(0,0,0,.6);font-size:12.5px}.abar span{min-width:0;flex:1}.abar .btn{flex:none;white-space:nowrap;width:auto}@media (max-width:719px){.abar{width:calc(100vw - 20px)}}",
     ".launch i.nw{background:var(--gold);color:#201400}.chip.new{background:var(--gold);color:#201400}.newbar{border-color:rgba(251,191,36,.55);background:rgba(251,191,36,.07)}",
     ".launch i{writing-mode:horizontal-tb;font-style:normal;background:var(--acc);color:var(--accink);border-radius:999px;padding:2px 7px;font-size:11px;font-weight:700;font-variant-numeric:tabular-nums}",
     ".drawer{position:fixed;top:0;right:0;bottom:0;width:min(408px,100vw);pointer-events:auto;display:flex;flex-direction:column;background:var(--bg);border-left:1px solid var(--line);box-shadow:-18px 0 50px rgba(0,0,0,.55)}",
-    "@media (max-width:719px){.drawer{top:auto;left:0;width:100vw;height:72vh;border-left:0;border-top:1px solid var(--line);border-radius:16px 16px 0 0;padding-bottom:env(safe-area-inset-bottom,0px)}.launch{top:auto;bottom:calc(200px + env(safe-area-inset-bottom,0px))}.launch.say{top:auto;bottom:calc(84px + env(safe-area-inset-bottom,0px))}}",
+    "@media (max-width:719px){.drawer{top:auto;left:0;width:100vw;height:72vh;border-left:0;border-top:1px solid var(--line);border-radius:16px 16px 0 0;padding-bottom:env(safe-area-inset-bottom,0px)}.launch{top:auto;bottom:calc(300px + env(safe-area-inset-bottom,0px))}.launch.arr{top:auto;bottom:calc(194px + env(safe-area-inset-bottom,0px))}.launch.say{top:auto;bottom:calc(84px + env(safe-area-inset-bottom,0px))}}",
     ".hd{display:flex;align-items:center;gap:10px;padding:12px 14px 10px;border-bottom:1px solid var(--line)}",
     ".hd .t{flex:1;min-width:0}.hd .t b{display:block;font-size:14px;font-weight:700;letter-spacing:.01em}.hd .t span{display:block;color:var(--mut);font-size:11.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}",
     ".ib{all:unset;display:inline-flex;align-items:center;justify-content:center;width:30px;height:30px;border-radius:8px;color:var(--mut);cursor:pointer}.ib:hover{background:var(--bg3);color:var(--ink)}",
@@ -316,8 +345,8 @@
   root.appendChild(h("style", { text: CSS }));
   var W = h("div", { class: "w" });
   root.appendChild(W);
-  var layer = { phone: h("div"), launch: h("div"), marks: h("div"), drawer: h("div"), over: h("div"), toast: h("div") };
-  [layer.phone, layer.marks, layer.launch, layer.drawer, layer.over, layer.toast].forEach(function (n) { W.appendChild(n); });
+  var layer = { phone: h("div"), launch: h("div"), marks: h("div"), arr: h("div"), drawer: h("div"), over: h("div"), toast: h("div") };
+  [layer.phone, layer.marks, layer.arr, layer.launch, layer.drawer, layer.over, layer.toast].forEach(function (n) { W.appendChild(n); });
 
   // ---------- the phone version on a computer: the same dashboards in a phone sized frame ----------
   var frame = null, frameReady = false;
@@ -325,7 +354,7 @@
   function AW() { try { if (frame && frameReady && frame.contentWindow && frame.contentWindow.document) return frame.contentWindow; } catch (e) { /* still loading */ } return window; }
   function AD() { return AW().document; }
   function off() { if (AW() === window) return { x: 0, y: 0, r: window.innerWidth, b: window.innerHeight }; var rc = frame.getBoundingClientRect(); return { x: rc.left, y: rc.top, r: rc.right, b: rc.bottom }; }
-  function setPath(p) { if (!p || p === S.path) return; S.path = p; if (!S.pick && !S.compose) render(); }
+  function setPath(p) { if (!p || p === S.path) return; S.path = p; arrMoved(); if (!S.pick && !S.compose) render(); }
   function syncFrame() {
     var want = framed();
     document.documentElement.classList.toggle("me-rv-phone", want);
@@ -334,7 +363,7 @@
       frame = h("iframe", { class: "pf", title: "The phone version of the dashboards", src: location.pathname });
       frame.addEventListener("load", function () {
         frameReady = true;
-        try { var fw = frame.contentWindow; fw.addEventListener("tkz-route", function (e) { setPath(e.detail || ""); }); fw.addEventListener("scroll", schedMarks, true); setPath(fw.__tkzPath || ""); } catch (e) { /* the timer below picks the screen up */ }
+        try { var fw = frame.contentWindow; fw.addEventListener("tkz-route", function (e) { setPath(e.detail || ""); }); fw.addEventListener("scroll", schedMarks, true); fw.addEventListener("scroll", placeArr, true); setPath(fw.__tkzPath || ""); } catch (e) { /* the timer below picks the screen up */ }
         render();
       });
       layer.phone.textContent = "";
@@ -357,6 +386,7 @@
     }));
   }
 
+  window.__rvToast = function (m) { toast(m); };
   function toast(msg) { layer.toast.textContent = ""; var t = h("div", { class: "toast", role: "status", text: msg }); layer.toast.appendChild(t); setTimeout(function () { if (t.parentNode) t.parentNode.removeChild(t); }, 1900); }
   function copyText(text, msg) {
     var done = function () { toast(msg || "Copied"); };
@@ -373,16 +403,17 @@
     pending = false;
     if (rendering) return;
     rendering = true; lastView = view() + (framed() ? "f" : "");
-    try { syncFrame(); renderLaunch(); renderDrawer(); renderOver(); placeMarks(); } finally { rendering = false; }
+    try { syncFrame(); renderLaunch(); renderDrawer(); renderOver(); placeMarks(); syncSections(true); } finally { rendering = false; }
   }
   root.addEventListener("focusout", function () { setTimeout(function () { if (pending && !typing()) render(); }, 0); });
 
   function renderLaunch() {
     layer.launch.textContent = "";
-    if (S.open || S.board.open || S.results.open || S.pick || !S.who) return;
+    if (S.open || S.board.open || S.results.open || S.pick || ARR.on || !S.who) return;
     var total = F.length, n = reviewed(me());
     layer.launch.appendChild(h("button", { class: "launch", "aria-label": "Open the review panel", onclick: function () { S.open = true; saveUi(); render(true); } }, [h("i", { text: n + "/" + total }), "Review", fresh().n ? h("i", { class: "nw", text: fresh().n + " new" }) : null]));
     layer.launch.appendChild(h("button", { class: "launch say", "aria-label": "Comment on something on this screen", onclick: function () { S.pick = true; S.pickBack = false; render(true); } }, ["Comment"]));
+    layer.launch.appendChild(h("button", { class: "launch arr", "aria-label": "Move the sections of this screen around", onclick: function () { startArrange(false); } }, ["Arrange"]));
   }
 
   function markEditor(f, compact) {
@@ -444,6 +475,15 @@
       });
       out.push(sc);
     }
+    var mineOrd = !!screenOrder(me()), others = Object.keys(S.data.screens).filter(function (k) { return k !== me() && screenOrder(k); });
+    var ac = h("div", { class: "card" }, [h("h4", { text: "Move the sections around" }), h("p", { class: "mut sm", text: "Rearrange this screen while you're looking at it: drag a whole section by its tag, or tap its arrows. The screen stays the way you leave it" + (view() === "m" ? ", for the phone version." : ", for the desktop version.") }),
+      h("div", { class: "row", style: "margin-top:10px" }, [h("button", { class: "btn dash", type: "button", onclick: function () { startArrange(true); } }, [mineOrd ? "Keep arranging" : "Move sections around"]), mineOrd ? h("button", { class: "btn sm", type: "button", onclick: resetScreen }, ["Put it back"]) : null])]);
+    if (others.length) {
+      var ws = h("select", { "aria-label": "Whose arrangement of this screen", style: "margin-top:10px", onchange: function () { ARR.who = ws.value; render(true); } }, [h("option", { value: "", text: mineOrd ? "Showing my arrangement" : "Showing it the way it is today" })]);
+      others.forEach(function (k) { var o = h("option", { value: k, text: "Show " + nameOf(k) + "'s arrangement" }); if (ARR.who === k) o.selected = true; ws.appendChild(o); });
+      ac.appendChild(ws);
+    }
+    out.push(ac);
     var pc = h("div", { class: "card" }, [h("h4", { text: "Comment on anything you see" }), h("p", { class: "mut sm", text: "Tap any button, number or card on this screen and write what you think. It goes to " + ownerName() + " and doesn't stay on your screen." + (S.sent ? " You've sent " + S.sent + " so far." : "") }), h("button", { class: "btn dash", type: "button", style: "display:flex;margin-top:10px", onclick: function () { S.pick = true; S.pickBack = true; S.open = false; render(true); } }, ["Tap something to comment"])]);
     if (S.who.owner) {
       var here = allFeedback().filter(function (x) { return x.p.path === normPath(S.path) && (x.p.spot || !f || x.p.fid !== f.id); });
@@ -835,6 +875,186 @@
     ];
   }
 
+  // ---------- moving whole sections around on the live screen ----------
+  // A section is a card on the page; sections that sit side by side or stacked in one container can be put in any
+  // order. The order is kept per screen, per person, for Desktop and for Phone, and laid over the live page.
+  var ARR = { on: false, back: false, who: "", groups: [], drag: false }, arrTouched = [], arrSeen = new WeakSet(), arrAt = 0, arrTimer = null;
+  function myScreens(create) { var k = me(); if (!S.data.screens[k]) { if (!create) return { d: {}, m: {} }; S.data.screens[k] = { t: 0, d: {}, m: {} }; } var sc = S.data.screens[k]; if (!sc.d) sc.d = {}; if (!sc.m) sc.m = {}; return sc; }
+  function screenOrder(who) { var sc = S.data.screens[who], pg = sc && sc[view()] && sc[view()][normPath(S.path)]; return pg && Object.keys(pg).length ? pg : null; }
+  function shownOrder() { return screenOrder(ARR.who && S.data.screens[ARR.who] ? ARR.who : me()); }
+  function isCard(e, vw, win) {
+    var r = e.getBoundingClientRect(), tap = e.tagName === "BUTTON" || e.tagName === "A";
+    if (r.width < (tap ? Math.max(240, vw * 0.6) : Math.min(220, vw * 0.5)) || r.height < (vw < 720 ? 44 : 64)) return false;
+    var cs = win.getComputedStyle(e);
+    if (cs.display === "none" || cs.visibility === "hidden" || cs.position === "fixed" || cs.position === "sticky") return false;
+    var bg = cs.backgroundColor;
+    return (parseFloat(cs.borderTopLeftRadius) || 0) >= 8 && ((parseFloat(cs.borderTopWidth) || 0) > 0 || (!!bg && bg !== "rgba(0, 0, 0, 0)" && bg !== "transparent"));
+  }
+  function scanSections() {
+    var doc = AD(), win = AW(), base = doc.getElementById("root"), groups = [], roots = [];
+    if (!base) return groups;
+    var vw = win.innerWidth;
+    (function walk(r) { roots.push(r); var all = r.querySelectorAll("*"); for (var i = 0; i < all.length; i++) if (all[i].shadowRoot) walk(all[i].shadowRoot); })(base);
+    roots.forEach(function (R) {
+      if (!arrSeen.has(R)) { arrSeen.add(R); try { new MutationObserver(arrKick).observe(R, { childList: true, subtree: true }); } catch (e) { /* the timer covers it */ } }
+      var all = R.querySelectorAll("div,section,article,button,a,details"), cands = [], i;
+      for (i = 0; i < all.length; i++) if (!all[i].closest("nav,aside,header,footer,table") && !(all[i].parentElement && all[i].parentElement.closest("button,a")) && isCard(all[i], vw, win)) cands.push(all[i]);
+      var set = new Set(cands), by = new Map(), guard = 0, again = true;
+      while (again && guard++ < 6) {
+        again = false; by = new Map();
+        cands.forEach(function (e) {
+          if (!set.has(e)) return;
+          for (var p = e.parentElement; p; p = p.parentElement) if (set.has(p)) return;
+          var u = e; while (u.parentElement && u.parentElement !== base && u.parentElement.children.length === 1) u = u.parentElement;
+          var P = u.parentElement; if (!P) return;
+          if (!by.has(P)) by.set(P, []);
+          by.get(P).push({ el: u, card: e });
+        });
+        by.forEach(function (items) {     // a lone card that wraps other cards is the page's frame, not a section: look inside it
+          if (items.length !== 1) return;
+          var c = items[0].card;
+          for (var j = 0; j < cands.length; j++) if (cands[j] !== c && set.has(cands[j]) && c.contains(cands[j])) { set.delete(c); again = true; return; }
+        });
+      }
+      by.forEach(function (items, P) {
+        if (items.length < 2) return;
+        items.forEach(function (u) { u.label = sectionName(u.card); });
+        groups.push({ P: P, units: items, key: "g" + groups.length });
+      });
+    });
+    return groups;
+  }
+  function sectionName(card) {      // its heading, or the first words printed on it
+    var hd = card.querySelector("h1,h2,h3,h4"), t = hd ? hd.textContent : "";
+    if (!t.replace(/\s+/g, "")) {
+      var all = card.querySelectorAll("*");
+      for (var i = 0; i < all.length && !t; i++) for (var n = all[i].firstChild; n; n = n.nextSibling) if (n.nodeType === 3 && n.nodeValue.replace(/\s+/g, " ").trim().length >= 2) { t = n.nodeValue; break; }
+    }
+    return (t || card.textContent || "").replace(/\s+/g, " ").trim().slice(0, 36) || "Section";
+  }
+  function setOrd(el, v) { v = String(v); if (el.style.order !== v) el.style.order = v; }
+  function clearOrder(P) {
+    if (!P.hasAttribute("data-rv-ord")) return;
+    for (var i = 0; i < P.children.length; i++) P.children[i].style.order = "";
+    if (P.hasAttribute("data-rv-flex")) { P.style.display = ""; P.style.flexDirection = ""; P.removeAttribute("data-rv-flex"); }
+    P.removeAttribute("data-rv-ord");
+  }
+  function seqOf(g, ord) { var sv = ord && ord[g.key], n = g.units.length; if (sv && sv.n === n && sv.o && sv.o.length === n) return sv.o.slice(); return g.units.map(function (u, i) { return i; }); }
+  function applyOrders(groups) {
+    var ord = shownOrder();
+    groups.forEach(function (g) {
+      var sv = ord && ord[g.key], P = g.P, n = g.units.length, kids = P.children, i;
+      g.seq = seqOf(g, ord);
+      if (!sv || sv.n !== n || !sv.o || sv.o.length !== n) { clearOrder(P); return; }
+      if (!/flex|grid/.test(AW().getComputedStyle(P).display)) { P.style.display = "flex"; P.style.flexDirection = "column"; P.setAttribute("data-rv-flex", "1"); }
+      var slots = g.units.map(function (u) { return Array.prototype.indexOf.call(kids, u.el); });
+      for (i = 0; i < kids.length; i++) setOrd(kids[i], i * 10);
+      sv.o.forEach(function (ui, pos) { if (g.units[ui]) setOrd(g.units[ui].el, slots[pos] * 10); });
+      if (!P.hasAttribute("data-rv-ord")) { P.setAttribute("data-rv-ord", "1"); arrTouched.push(P); }
+    });
+  }
+  function arrMoved() {       // another screen: undo what was laid over the last one, then look at the new one once it has drawn
+    arrTouched.forEach(function (P) { try { clearOrder(P); } catch (e) { /* it is gone with its page */ } });
+    arrTouched = []; ARR.groups = []; ARR.who = "";
+    [120, 500, 1300].forEach(function (ms) { setTimeout(function () { syncSections(true); }, ms); });
+  }
+  function arrKick() { if (ARR.drag || (!ARR.on && !shownOrder())) return; if (Date.now() - arrAt > 250) syncSections(true); else if (!arrTimer) arrTimer = setTimeout(function () { arrTimer = null; syncSections(true); }, 260); }
+  function syncSections(force) {
+    if (ARR.drag || !S.who) return;
+    if (S.board.open || S.results.open || S.signin) { layer.arr.textContent = ""; return; }
+    if (!ARR.on && !shownOrder() && !arrTouched.length) { if (layer.arr.firstChild) layer.arr.textContent = ""; return; }
+    if (!force && Date.now() - arrAt < 900) return;
+    arrAt = Date.now();
+    try { ARR.groups = scanSections(); applyOrders(ARR.groups); } catch (e) { ARR.groups = []; }
+    arrTouched = arrTouched.filter(function (P) { return P.isConnected && P.hasAttribute("data-rv-ord"); });
+    drawArrange();
+  }
+  setInterval(function () { if (!typing()) syncSections(false); }, 1500);
+  function saveSeq(g, seq) {
+    var sc = myScreens(true), v = view(), path = normPath(S.path), same = seq.every(function (x, i) { return x === i; });
+    if (!sc[v][path]) sc[v][path] = {};
+    if (same) delete sc[v][path][g.key]; else sc[v][path][g.key] = { n: g.units.length, o: seq };
+    if (!Object.keys(sc[v][path]).length) delete sc[v][path];
+    sc.t = Date.now(); ARR.who = "";
+    save("screens/" + me());
+    syncSections(true);
+  }
+  function resetScreen() { var sc = myScreens(true), v = view(); delete sc[v][normPath(S.path)]; sc.t = Date.now(); save("screens/" + me()); syncSections(true); render(true); toast("Back the way it is today."); }
+  function startArrange(back) { ARR.on = true; ARR.back = !!back; ARR.who = ""; S.open = false; S.pick = false; saveUi(); render(true); if (!ARR.groups.length) toast("This screen has no sections to move. Try a dashboard's home."); }
+  function stopArrange() { ARR.on = false; ARR.drag = false; S.open = !!ARR.back; saveUi(); render(true); }
+  function scrollApp(dy) { var r = document.getElementById("root"); if (AW() === window && document.documentElement.classList.contains("me-rv-dock") && r) r.scrollTop += dy; else AW().scrollBy(0, dy); }
+  function placeArr() {
+    if (!ARR.on) return;
+    var o = off(), wrap = layer.arr.firstChild;
+    if (!wrap || !wrap.classList.contains("aw")) return;
+    wrap.style.left = o.x + "px"; wrap.style.top = o.y + "px"; wrap.style.width = (o.r - o.x) + "px"; wrap.style.height = (o.b - o.y) + "px";
+    ARR.groups.forEach(function (g) { g.units.forEach(function (u) {
+      if (!u.frame) return;
+      var rc = u.el.getBoundingClientRect();
+      u.frame.style.left = rc.left + "px"; u.frame.style.top = rc.top + "px"; u.frame.style.width = rc.width + "px"; u.frame.style.height = rc.height + "px";
+      u.handle.style.top = (rc.top >= 16 ? -14 : Math.max(8, Math.min(rc.height - 42, 8 - rc.top))) + "px";      // on the top edge, or held in view while its section scrolls
+    }); });
+  }
+  function drawArrange() {
+    layer.arr.textContent = "";
+    if (!ARR.on) return;
+    var wrap = h("div", { class: "aw" });
+    ARR.groups.forEach(function (g) {
+      g.units.forEach(function (u, ui) {
+        var pos = g.seq.indexOf(ui);
+        u.handle = h("div", { class: "ah", title: "Drag to move this section" }, [h("span", { text: "⠿ " + u.label }),
+          h("button", { type: "button", "aria-label": "Move " + u.label + " earlier", disabled: pos <= 0, onclick: function () { nudge(g, ui, -1); } }, ["‹"]),
+          h("button", { type: "button", "aria-label": "Move " + u.label + " later", disabled: pos >= g.seq.length - 1, onclick: function () { nudge(g, ui, 1); } }, ["›"])]);
+        u.handle.addEventListener("pointerdown", function (e) { if (e.button || e.target.closest("button")) return; dragSection(e, g, ui); });
+        u.frame = h("div", { class: "af" }, [u.handle]);
+        wrap.appendChild(u.frame);
+      });
+    });
+    layer.arr.appendChild(wrap);
+    layer.arr.appendChild(h("div", { class: "abar", role: "dialog", "aria-label": "Moving sections" }, [h("span", { text: !ARR.groups.length ? "No sections to move on this screen." : narrow() ? "Drag a tag, or tap ‹ ›." : "Drag a section by its tag, or tap ‹ › to move it." }),
+      screenOrder(me()) ? h("button", { class: "btn sm", type: "button", onclick: resetScreen }, ["Put it back"]) : null,
+      h("button", { class: "btn sm pri", type: "button", onclick: stopArrange }, ["Done"])]));
+    placeArr();
+  }
+  function nudge(g, ui, d) { var seq = g.seq.slice(), i = seq.indexOf(ui), j = i + d; if (i < 0 || j < 0 || j >= seq.length) return; seq.splice(i, 1); seq.splice(j, 0, ui); saveSeq(g, seq); }
+  function dragSection(e, g, ui) {
+    e.preventDefault();
+    var sx = e.clientX, sy = e.clientY, moved = false, ghost = null, tgt = -1, after = false, src = g.units[ui];
+    function mv(ev) {
+      if (!moved) { if (Math.abs(ev.clientX - sx) + Math.abs(ev.clientY - sy) < 6) return; moved = true; ARR.drag = true; ghost = h("div", { class: "ag", text: src.label }); layer.arr.appendChild(ghost); src.frame.classList.add("src"); }
+      ev.preventDefault();
+      ghost.style.left = (ev.clientX + 14) + "px"; ghost.style.top = (ev.clientY + 14) + "px";
+      var o = off(), x = ev.clientX - o.x, y = ev.clientY - o.y, pw = g.P.getBoundingClientRect().width || 1;
+      if (ev.clientY > o.b - 70) scrollApp(18); else if (ev.clientY < o.y + 70) scrollApp(-18);
+      tgt = -1;
+      g.units.forEach(function (u, j) {
+        u.frame.classList.remove("tgt", "l", "r", "t", "b");
+        if (j === ui || tgt >= 0) return;
+        var rc = u.el.getBoundingClientRect();
+        if (x < rc.left || x > rc.right || y < rc.top || y > rc.bottom) return;
+        tgt = j;
+        var side = rc.width < pw * 0.8;       // it shares its row, so left and right are before and after
+        after = side ? x > rc.left + rc.width / 2 : y > rc.top + rc.height / 2;
+        u.frame.classList.add("tgt", side ? (after ? "r" : "l") : (after ? "b" : "t"));
+      });
+      placeArr();
+    }
+    function up() {
+      window.removeEventListener("pointermove", mv, true); window.removeEventListener("pointerup", up, true); window.removeEventListener("pointercancel", up, true);
+      if (ghost && ghost.parentNode) ghost.parentNode.removeChild(ghost);
+      ARR.drag = false;
+      if (!moved) return;
+      if (tgt < 0) { syncSections(true); return; }
+      var seq = g.seq.slice(); seq.splice(seq.indexOf(ui), 1);
+      seq.splice(seq.indexOf(tgt) + (after ? 1 : 0), 0, ui);
+      saveSeq(g, seq);
+    }
+    window.addEventListener("pointermove", mv, true); window.addEventListener("pointerup", up, true); window.addEventListener("pointercancel", up, true);
+  }
+  window.addEventListener("scroll", placeArr, true);
+  window.addEventListener("resize", function () { if (ARR.on) syncSections(true); });
+  setInterval(placeArr, 300);
+
   // ---------- the layout board ----------
   var drag = null, menuEl = null;
   function closeMenu() { if (menuEl && menuEl.parentNode) menuEl.parentNode.removeChild(menuEl); menuEl = null; }
@@ -1013,10 +1233,11 @@
   }
 
   // ---------- wiring ----------
-  window.addEventListener("tkz-route", function (e) { if (frame) return; S.path = e.detail || ""; var r = document.getElementById("root"); if (r && document.documentElement.classList.contains("me-rv-dock")) r.scrollTop = 0; if (!S.pick && !S.compose) render(); });
+  window.addEventListener("tkz-route", function (e) { if (frame) return; S.path = e.detail || ""; arrMoved(); var r = document.getElementById("root"); if (r && document.documentElement.classList.contains("me-rv-dock")) r.scrollTop = 0; if (!S.pick && !S.compose) render(); });
   window.addEventListener("keydown", function (e) {
     if (e.key !== "Escape") return;
     if (menuEl) { closeMenu(); return; }
+    if (ARR.on && !ARR.drag) { stopArrange(); return; }
     if (S.pick) { S.pick = false; S.open = !!S.pickBack; render(true); } else if (S.compose) { S.compose = null; S.open = !!S.pickBack; render(true); }
   });
   function start() {
