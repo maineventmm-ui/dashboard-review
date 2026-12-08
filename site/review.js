@@ -722,7 +722,7 @@
     return h("div", { class: "modal", role: "dialog", "aria-modal": "true", "aria-label": first ? "Welcome" : "Your settings" }, [h("div", { class: "box" }, [
       h("p", { class: "eyebrow", text: "Main Event · dashboards" }),
       h("h2", { text: first ? (w.name ? "Welcome, " + w.name.split(" ")[0] : "Welcome") : "Your settings" }),
-      first ? h("p", { class: "desc", text: w.owner ? "This is your view. Go through it the way the team will, or skip to the Team tab to read what they said." : "I need your honest take before we launch. Go one feature at a time: look at it, grade it, tell me if it stays. Don't be nice about it." }) : null,
+      first ? h("p", { class: "desc", text: w.owner ? "This is your view. Go through it the way the team will, or skip to the Team tab to read what they said." : "Take your time and review this stuff. Grade it, write your feelings on it, say if you think it doesn't belong, and so on. Take your time." }) : null,
       name ? h("span", { class: "lab", text: "Your name" }) : null, name,
       h("span", { class: "lab", text: first ? "Which dashboard is yours" : "The dashboard you use most" }), sel,
       h("p", { class: "mut sm", style: "margin-top:10px", text: w.owner ? "You see everything. Each person sees only their own." : "Only " + ownerName() + " sees what you grade and write." }),
