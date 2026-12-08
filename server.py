@@ -360,6 +360,11 @@ def state_for(key, p):
         "reviewers": reviewers, "marks": store.all("marks"), "boards": store.all("boards"), "screens": store.all("screens"),
         "durable": store.durable and SECRET_SET,
     }
+    if key != "owner":   # a reviewer is sent their own review and nobody else's: no grades, calls, layouts or names
+        out["reviewers"] = {k: v for k, v in reviewers.items() if k in (key, "owner")}
+        out["marks"] = {k: v for k, v in out["marks"].items() if k == key}
+        out["boards"] = {k: v for k, v in out["boards"].items() if k.startswith(key + "__")}
+        out["screens"] = {k: v for k, v in out["screens"].items() if k == key}
     pins = store.all("pins")
     out["sent"] = len((pins.get(key) or {}).get("list", []))
     if key == "owner":   # what people wrote, and the owner's own calls, go to the owner only

@@ -17,6 +17,9 @@ Each person signs in with their own passcode and:
 - arranges each dashboard on a drag and drop board (sections, tabs, accordions, combine, cut, new ideas)
   and previews the result as a real menu.
 
+Each reviewer is sent their own review only. Nobody on the team sees anyone else's grades, calls, comments or
+layouts. The owner sees everyone's.
+
 The owner also gets:
 
 - **People**: add someone, get their passcode once, reset it or turn it off.

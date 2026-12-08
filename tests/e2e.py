@@ -160,10 +160,16 @@ with sync_playwright() as pw:
     step("Changing the phone layout keeps the desktop one as it was", kinds("owner__organizer-menu--m") == ["accordion", "accordion"] and kinds("owner__organizer-menu") == ["tab", "accordion"], str([kinds("owner__organizer-menu--m"), kinds("owner__organizer-menu")]))
     po.screenshot(path=SHOTS + "/dr-phoneboard.png")
 
-    # the reviewer sees the owner's layout, not the owner's decisions
-    pr.reload(); pr.wait_for_timeout(5000)
-    txt = pr.evaluate("JSON.stringify(Object.keys(JSON.parse(localStorage.getItem('me-review-data')).boards))")
-    step("The reviewer's copy has the owner's arrangement to look at", "owner__organizer-menu" in txt, txt)
+    # a reviewer is sent their own review only: nobody else's grades, calls, layouts or names
+    code2 = co.request.post(BASE + "/_rv/people", data={"name": "Kamm Test", "dash": "venue"}).json()["code"]
+    ck = b.new_context(viewport={"width": 1280, "height": 800}); pk = sign_in(ck, code2)
+    pk.get_by_role("button", name="Start reviewing").click(); pk.wait_for_timeout(2500)
+    sk = ck.request.get(BASE + "/_rv/state").json()
+    step("A reviewer is sent nobody else's grades, calls, layouts or names", list(sk["marks"]) in ([], ["kamm-test"]) and not sk["boards"] and not sk["screens"] and sorted(sk["reviewers"]) == ["kamm-test", "owner"] and "pins" not in sk, str({k: list(sk[k]) for k in ("marks", "boards", "screens", "reviewers")}))
+    step("A reviewer has no Team tab and no results table", pk.get_by_role("tab", name="Team").count() == 0 and pk.get_by_role("tab", name="Layout").count() == 1)
+    so = co.request.get(BASE + "/_rv/state").json()
+    step("The owner is sent everyone's", "navi-test" in so["marks"] and "owner__organizer-menu" in so["boards"] and "navi-test" in so["pins"] and "kamm-test" in so["reviewers"])
+    co.request.delete(BASE + "/_rv/people/kamm-test?wipe=1")
 
     # moving whole sections on the live screen, and only the dashboards are here
     SR = "document.querySelector('#me-review').shadowRoot"

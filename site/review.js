@@ -619,7 +619,7 @@
     layer.drawer.textContent = "";
     dock();
     if (!S.open || S.board.open || S.results.open || S.pick || !S.who) return;
-    if (S.tab === "people" && !S.who.owner) S.tab = "page";
+    if ((S.tab === "people" || S.tab === "team") && !S.who.owner) S.tab = "page";      // everyone's results are the owner's to see
     var f = pageFeature();
     var d = h("aside", { class: "drawer", "aria-label": "Team review" });
     d.appendChild(h("div", { class: "hd" }, [
@@ -630,7 +630,7 @@
     if (S.note) d.appendChild(h("p", { class: "note", text: S.note }));
     d.appendChild(h("div", { class: "vbar" }, [viewSeg(), h("span", { class: "mut sm", text: view() === "m" ? "Starts as a copy of desktop" : "Reviewing the desktop version" })]));
     var tabs = h("div", { class: "tabs", role: "tablist" });
-    [["page", "This screen"], ["features", "Features"], ["layout", "Layout"], ["team", "Team"]].concat(S.who.owner ? [["people", "People"]] : []).forEach(function (t) { tabs.appendChild(h("button", { type: "button", role: "tab", "aria-selected": S.tab === t[0] ? "true" : "false", text: t[1], onclick: function () { S.tab = t[0]; saveUi(); render(true); } })); });
+    [["page", "This screen"], ["features", "Features"], ["layout", "Layout"]].concat(S.who.owner ? [["team", "Team"], ["people", "People"]] : []).forEach(function (t) { tabs.appendChild(h("button", { type: "button", role: "tab", "aria-selected": S.tab === t[0] ? "true" : "false", text: t[1], onclick: function () { S.tab = t[0]; saveUi(); render(true); } })); });
     d.appendChild(tabs);
     var body = h("div", { class: "body" });
     var parts = S.tab === "features" ? tabFeatures() : S.tab === "layout" ? tabLayout() : S.tab === "team" ? tabTeam() : S.tab === "people" ? tabPeople() : tabPage();
@@ -665,7 +665,7 @@
       first ? h("p", { class: "desc", text: "Use the dashboards like you normally would. Grade each feature, say what should happen to it, comment on anything you see, and arrange the layout the way you'd want it. It saves as you go." }) : null,
       name ? h("span", { class: "lab", text: "Your name" }) : null, name,
       h("span", { class: "lab", text: "The dashboard you use most" }), sel,
-      h("p", { class: "mut sm", style: "margin-top:10px", text: "Your grades and comments are shown to the team with your name." }),
+      h("p", { class: "mut sm", style: "margin-top:10px", text: w.owner ? "You see everything the team grades, writes and arranges. They each see only their own." : "Only " + ownerName() + " sees your grades, comments and layouts. Nobody else on the team does." }),
       h("div", { class: "row", style: "margin-top:16px" }, [
         first ? null : h("button", { class: "btn", type: "button", onclick: function () { call("POST", "/logout").then(function () { location.reload(); }, function () { location.reload(); }); } }, ["Sign out"]),
         h("span", { class: "sp" }),
@@ -1222,6 +1222,7 @@
     layer.over.textContent = "";
     if (!S.who) return;
     if (S.signin) { layer.over.appendChild(youBox()); return; }
+    if (S.results.open && !S.who.owner) S.results.open = false;
     if (S.results.open) { var rs = keepR; layer.over.appendChild(resultsView()); var nr = root.querySelector(".rtw"); if (nr) nr.scrollTop = rs; return; }
     if (S.pick) { pickLayer().forEach(function (n) { layer.over.appendChild(n); }); return; }
     if (S.compose) { composeLayer().forEach(function (n) { layer.over.appendChild(n); }); return; }
