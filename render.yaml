@@ -1,0 +1,22 @@
+# One click setup on Render: New, Blueprint, pick this repository. It asks for the two values marked sync: false.
+services:
+  - type: web
+    name: main-event-dashboards
+    runtime: python
+    region: oregon          # same region as the team copy, so the database lets it in
+    plan: free              # sleeps after 15 quiet minutes; Starter ($7 a month) stays awake
+    buildCommand: pip install -r requirements.txt
+    startCommand: uvicorn server:app --host 0.0.0.0 --port $PORT --proxy-headers --forwarded-allow-ips="*"
+    healthCheckPath: /healthz
+    autoDeploy: true
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.12.7
+      - key: OWNER_CODE       # your own passcode. Make one up; 8 or more letters and numbers
+        sync: false
+      - key: MONGO_URL        # the database connection string (the same cluster the team copy uses is fine)
+        sync: false
+      - key: SESSION_SECRET   # made for you; leave it alone
+        generateValue: true
+      - key: DB_NAME
+        value: dashboard_review

@@ -1,0 +1,61 @@
+# Dashboard Review
+
+The Main Event dashboards, with a review layer on top for the team.
+
+Each person signs in with their own passcode and:
+
+- uses the dashboards the way they normally would (sample data, nothing real),
+- grades each feature 1 to 5 and marks it Keep, Improve, Combine or Cut, with notes,
+- points at any spot on a screen and leaves a comment,
+- arranges each dashboard on a drag and drop board (sections, tabs, accordions, combine, cut, new ideas)
+  and previews the result as a real menu.
+
+The owner also gets:
+
+- **People**: add someone, get their passcode once, reset it or turn it off.
+- **Results**: everyone's grades and calls in one table, with a **decision column** only the owner sees
+  and sets, and a CSV download.
+
+## What is in here
+
+| Path | What it is |
+| --- | --- |
+| `server.py` | The whole server: sign in, the saved reviews, and the site's files (served only to people signed in). |
+| `login.html` | The passcode page. |
+| `site/` | The dashboards (a built copy of the platform's clickable preview) and the review layer. |
+| `site/review.js` | The review panel, layout board, preview, results and people screens. |
+| `site/review-data.js` | The feature list and each board's starting groups. Built by `tools/build_data.py`. |
+| `tools/` | Scripts that rebuild the feature list and bring in a newer build of the dashboards. |
+| `tests/` | An end to end check that signs in as the owner and a reviewer and uses everything. |
+| `render.yaml` | Hosting setup. |
+
+## Settings
+
+| Name | What it does |
+| --- | --- |
+| `OWNER_CODE` | The owner's passcode. Without it nobody can sign in. |
+| `SESSION_SECRET` | Long random text. Keep it the same between releases, or everyone is signed out and every passcode stops working. |
+| `MONGO_URL` | The database. Without it everything is kept in a file that the next release wipes; the People screen warns about that. |
+| `DB_NAME` | Database name. Default `dashboard_review`. |
+
+Passcodes are never stored. Only a fingerprint is kept, so a lost passcode is replaced with a new one.
+
+## Run it on your computer
+
+```
+pip install -r requirements.txt
+OWNER_CODE=MYCODE123 SESSION_SECRET=anything uvicorn server:app --port 8770
+```
+
+Open http://localhost:8770 and type the owner passcode.
+
+## Check it
+
+```
+pip install playwright && playwright install chromium
+bash tests/run.sh
+```
+
+## Update the dashboards or the feature list
+
+See `tools/README.md`.

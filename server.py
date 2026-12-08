@@ -1,0 +1,509 @@
+"""Dashboard Review: the Main Event dashboards with a team review layer on top.
+
+One small server. It signs people in with a passcode, serves the clickable dashboards only to people who are
+signed in, and keeps everyone's grades, comments, layouts and the owner's decisions.
+
+Settings (environment):
+  OWNER_CODE      the owner's passcode. Without it nobody can sign in.
+  SESSION_SECRET  any long random text. Signs the sign-in cookie and passcode fingerprints. Keep it the same
+                  between releases or everyone is signed out and every passcode stops working.
+  MONGO_URL       the database. Without it the server keeps data in a file, which a new release wipes.
+  DB_NAME         database name (default dashboard_review)
+"""
+import base64
+import gzip
+import hashlib
+import hmac
+import json
+import mimetypes
+import os
+import re
+import secrets
+import threading
+import time
+from pathlib import Path
+
+from fastapi import FastAPI, Request
+from fastapi.responses import JSONResponse, Response
+
+ROOT = Path(__file__).parent
+SITE = ROOT / "site"
+OWNER_CODE = os.environ.get("OWNER_CODE", "").strip()
+SECRET = (os.environ.get("SESSION_SECRET") or "").encode() or secrets.token_bytes(32)
+SECRET_SET = bool(os.environ.get("SESSION_SECRET"))
+MONGO_URL = os.environ.get("MONGO_URL", "").strip()
+DB_NAME = os.environ.get("DB_NAME", "dashboard_review")
+COOKIE = "dr_session"
+SESSION_DAYS = 30
+MAX_BODY = 300_000
+DASHBOARDS = {"organizer", "venue", "promoter", "creator", "door"}
+VERDICTS = {"keep", "improve", "combine", "cut"}
+DECISIONS = {"keep", "improve", "combine", "cut", "later"}
+KINDS = {"section", "tab", "accordion"}
+ID_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,79}$")
+try:
+    FEATURE_IDS = {f["id"] for f in json.loads((SITE / "review-data.js").read_text().split("=", 1)[1].rstrip().rstrip(";"))["features"]}
+    BOARD_IDS = {b["id"] for b in json.loads((SITE / "review-data.js").read_text().split("=", 1)[1].rstrip().rstrip(";"))["boards"]}
+except Exception:  # the site still starts without the list; ids are then checked by shape only
+    FEATURE_IDS, BOARD_IDS = set(), set()
+
+
+# ---------- storage: documents by collection and id ----------
+class FileStore:
+    """Used when no database is set. Fine for trying things out; a new release starts it empty."""
+    durable = False
+
+    def __init__(self, path):
+        self.path, self.lock = Path(path), threading.Lock()
+        try:
+            self.data = json.loads(self.path.read_text())
+        except Exception:
+            self.data = {}
+
+    def all(self, coll):
+        with self.lock:
+            return json.loads(json.dumps(self.data.get(coll, {})))
+
+    def put(self, coll, _id, doc):
+        with self.lock:
+            self.data.setdefault(coll, {})[_id] = doc
+            self._save()
+
+    def delete(self, coll, _id):
+        with self.lock:
+            self.data.get(coll, {}).pop(_id, None)
+            self._save()
+
+    def _save(self):
+        tmp = self.path.with_suffix(".tmp")
+        tmp.write_text(json.dumps(self.data))
+        tmp.replace(self.path)
+
+
+class MongoStore:
+    durable = True
+
+    def __init__(self, url, name):
+        from pymongo import MongoClient
+        self.db = MongoClient(url, serverSelectionTimeoutMS=8000, appname="dashboard-review")[name]
+
+    def all(self, coll):
+        return {d.pop("_id"): d for d in self.db[coll].find({})}
+
+    def put(self, coll, _id, doc):
+        self.db[coll].replace_one({"_id": _id}, dict(doc), upsert=True)
+
+    def delete(self, coll, _id):
+        self.db[coll].delete_one({"_id": _id})
+
+
+store = MongoStore(MONGO_URL, DB_NAME) if MONGO_URL else FileStore(os.environ.get("DATA_FILE", "/tmp/dashboard-review.json"))
+
+
+# ---------- passcodes and sessions ----------
+ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"   # no 0 O 1 I L, so a code reads cleanly from a text
+
+
+def norm_code(code):
+    return re.sub(r"[^A-Z0-9]", "", str(code or "").upper())
+
+
+def fingerprint(code):
+    return hmac.new(SECRET, b"code:" + norm_code(code).encode(), hashlib.sha256).hexdigest()
+
+
+def new_code():
+    raw = "".join(secrets.choice(ALPHABET) for _ in range(8))
+    return raw[:4] + "-" + raw[4:]
+
+
+def sign(key):
+    exp = int(time.time()) + SESSION_DAYS * 86400
+    body = f"{key}.{exp}"
+    sig = hmac.new(SECRET, body.encode(), hashlib.sha256).digest()
+    return body + "." + base64.urlsafe_b64encode(sig).decode().rstrip("=")
+
+
+def unsign(value):
+    try:
+        key, exp, sig = value.rsplit(".", 2)
+        want = base64.urlsafe_b64encode(hmac.new(SECRET, f"{key}.{exp}".encode(), hashlib.sha256).digest()).decode().rstrip("=")
+        if hmac.compare_digest(sig, want) and int(exp) > time.time():
+            return key
+    except Exception:
+        pass
+    return None
+
+
+_people = {"at": 0.0, "data": {}}
+
+
+def people(fresh=False):
+    if fresh or time.time() - _people["at"] > 20:
+        _people["data"], _people["at"] = store.all("people"), time.time()
+    return _people["data"]
+
+
+def owner_profile():
+    p = people().get("owner") or {}
+    return {"name": p.get("name") or "Main Event", "dash": p.get("dash") or "organizer", "role": "owner", "active": True}
+
+
+def person(key):
+    if key == "owner":
+        return owner_profile() if OWNER_CODE else None
+    p = people().get(key)
+    return p if p and p.get("active", True) else None
+
+
+def who(request):
+    key = unsign(request.cookies.get(COOKIE, ""))
+    if not key:
+        return None, None
+    p = person(key)
+    return (key, p) if p else (None, None)
+
+
+_tries = {}
+
+
+def too_many(ip):
+    now = time.time()
+    hits = [t for t in _tries.get(ip, []) if now - t < 600]
+    _tries[ip] = hits
+    return len(hits) >= 8
+
+
+def client_ip(request):
+    return (request.headers.get("x-forwarded-for", "").split(",")[0].strip() or (request.client.host if request.client else "?"))
+
+
+# ---------- the site's files, only for people who are signed in ----------
+class Static:
+    def __init__(self, root):
+        self.files = {}
+        for p in sorted(root.rglob("*")):
+            if not p.is_file() or p.name.startswith("."):
+                continue
+            rel = p.relative_to(root).as_posix()
+            raw = p.read_bytes()
+            ctype = mimetypes.guess_type(p.name)[0] or "application/octet-stream"
+            text = ctype.startswith("text/") or ctype in ("application/javascript", "application/json", "image/svg+xml")
+            self.files[rel] = {
+                "raw": raw, "gz": gzip.compress(raw, 6) if text and len(raw) > 1024 else None,
+                "type": ctype + ("; charset=utf-8" if text else ""), "etag": '"' + hashlib.sha1(raw).hexdigest()[:20] + '"',
+            }
+
+    def serve(self, rel, request):
+        f = self.files.get(rel)
+        if not f:
+            return None
+        headers = {"ETag": f["etag"], "Cache-Control": "private, no-cache" if rel.endswith((".html", "review.js", "review-data.js")) else "private, max-age=3600", "Vary": "Accept-Encoding"}
+        if request.headers.get("if-none-match") == f["etag"]:
+            return Response(status_code=304, headers=headers)
+        if f["gz"] and "gzip" in request.headers.get("accept-encoding", ""):
+            headers["Content-Encoding"] = "gzip"
+            return Response(f["gz"], media_type=f["type"], headers=headers)
+        return Response(f["raw"], media_type=f["type"], headers=headers)
+
+
+static = Static(SITE)
+LOGIN_HTML = (ROOT / "login.html").read_text()
+app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
+CSP = ("default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval' blob:; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; "
+       "font-src 'self' data: https://fonts.gstatic.com; img-src 'self' data: blob:; media-src 'self' data: blob:; connect-src 'self'; worker-src 'self' blob:; "
+       "frame-ancestors 'none'; base-uri 'self'; form-action 'self'")
+
+
+@app.middleware("http")
+async def guard(request: Request, call_next):
+    path = request.url.path
+    if request.method not in ("GET", "HEAD") and path.startswith("/_rv/"):
+        origin = request.headers.get("origin")
+        if origin and origin.split("://", 1)[-1] != request.headers.get("host", ""):
+            return JSONResponse({"error": "That request came from another site."}, status_code=403)
+        if int(request.headers.get("content-length") or 0) > MAX_BODY:
+            return JSONResponse({"error": "That is too much to save at once."}, status_code=413)
+    response = await call_next(request)
+    response.headers["X-Robots-Tag"] = "noindex, nofollow"
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["Referrer-Policy"] = "same-origin"
+    response.headers["Content-Security-Policy"] = CSP
+    if request.url.scheme == "https" or request.headers.get("x-forwarded-proto") == "https":
+        response.headers["Strict-Transport-Security"] = "max-age=31536000"
+    return response
+
+
+def fail(msg, code=400):
+    return JSONResponse({"error": msg}, status_code=code)
+
+
+@app.get("/healthz")
+def healthz():
+    return {"ok": True}
+
+
+@app.get("/robots.txt")
+def robots():
+    return Response("User-agent: *\nDisallow: /\n", media_type="text/plain")
+
+
+@app.post("/_rv/login")
+async def login(request: Request):
+    ip = client_ip(request)
+    if too_many(ip):
+        return fail("Too many tries. Wait ten minutes and try again.", 429)
+    try:
+        code = norm_code((await request.json()).get("code"))
+    except Exception:
+        return fail("Type your passcode.")
+    key = None
+    if code and OWNER_CODE and hmac.compare_digest(code, norm_code(OWNER_CODE)):
+        key = "owner"
+    elif len(code) >= 6:
+        fp = fingerprint(code)
+        for k, p in people(fresh=True).items():
+            if k != "owner" and p.get("active", True) and hmac.compare_digest(p.get("code", ""), fp):
+                key = k
+                break
+    if not key:
+        _tries.setdefault(ip, []).append(time.time())
+        return fail("That passcode didn't match. Check it and try again." if OWNER_CODE else "This site isn't set up yet.", 401)
+    if key != "owner":
+        p = dict(people()[key]); p["seen"] = int(time.time() * 1000); store.put("people", key, p); people(fresh=True)
+    res = JSONResponse({"ok": True})
+    secure = request.url.scheme == "https" or request.headers.get("x-forwarded-proto") == "https"
+    res.set_cookie(COOKIE, sign(key), max_age=SESSION_DAYS * 86400, httponly=True, secure=secure, samesite="lax", path="/")
+    return res
+
+
+@app.post("/_rv/logout")
+def logout():
+    res = JSONResponse({"ok": True})
+    res.delete_cookie(COOKIE, path="/")
+    return res
+
+
+def clean_text(v, n):
+    return str(v or "")[:n]
+
+
+def clean_marks(body):
+    out = {}
+    for fid, m in list((body.get("f") or {}).items())[:400]:
+        if not isinstance(m, dict) or not ID_RE.match(str(fid)) or (FEATURE_IDS and fid not in FEATURE_IDS):
+            continue
+        c = {"t": int(m.get("t") or 0)}
+        if m.get("g") in (1, 2, 3, 4, 5):
+            c["g"] = m["g"]
+        if m.get("v") in VERDICTS:
+            c["v"] = m["v"]
+        if m.get("w") and ID_RE.match(str(m["w"])):
+            c["w"] = m["w"]
+        if m.get("n"):
+            c["n"] = clean_text(m["n"], 2000)
+        if len(c) > 1:
+            out[fid] = c
+    return {"t": int(body.get("t") or 0), "f": out}
+
+
+def clean_pins(body):
+    out = []
+    for p in (body.get("list") or [])[:300]:
+        if not isinstance(p, dict) or not clean_text(p.get("text"), 1500).strip():
+            continue
+        out.append({"id": clean_text(p.get("id"), 24), "path": clean_text(p.get("path"), 200), "label": clean_text(p.get("label"), 80), "tag": re.sub(r"[^a-z0-9]", "", clean_text(p.get("tag"), 12).lower()),
+                    "rx": float(p.get("rx") or 0), "py": float(p.get("py") or 0), "text": clean_text(p.get("text"), 1500), "t": int(p.get("t") or 0)})
+    return {"t": int(body.get("t") or 0), "list": out}
+
+
+def clean_board(body):
+    ok_card = lambda c: isinstance(c, str) and ID_RE.match(c)
+    groups = []
+    for g in (body.get("groups") or [])[:40]:
+        if isinstance(g, dict):
+            groups.append({"id": clean_text(g.get("id"), 24), "name": clean_text(g.get("name"), 40), "kind": g.get("kind") if g.get("kind") in KINDS else "section", "cards": [c for c in (g.get("cards") or [])[:200] if ok_card(c)]})
+    return {
+        "t": int(body.get("t") or 0), "groups": groups, "cut": [c for c in (body.get("cut") or [])[:200] if ok_card(c)],
+        "merged": {k: [c for c in v[:50] if ok_card(c)] for k, v in list((body.get("merged") or {}).items())[:200] if ok_card(k) and isinstance(v, list)},
+        "ideas": {k: {"title": clean_text(v.get("title"), 60), "note": clean_text(v.get("note"), 300)} for k, v in list((body.get("ideas") or {}).items())[:100] if ok_card(k) and isinstance(v, dict)},
+        "notes": {k: clean_text(v, 400) for k, v in list((body.get("notes") or {}).items())[:200] if ok_card(k)},
+    }
+
+
+def state_for(key, p):
+    ppl = people()
+    reviewers = {k: {"name": v.get("name") or k, "dash": v.get("dash") or "organizer"} for k, v in ppl.items() if k != "owner"}
+    reviewers["owner"] = {"name": owner_profile()["name"], "dash": owner_profile()["dash"]}
+    out = {
+        "me": {"key": key, "name": p.get("name") or key, "dash": p.get("dash") or "organizer", "owner": key == "owner"},
+        "reviewers": reviewers, "marks": store.all("marks"), "pins": store.all("pins"), "boards": store.all("boards"),
+        "durable": store.durable and SECRET_SET,
+    }
+    if key == "owner":   # the owner's calls stay with the owner until they choose to share them
+        out["decisions"] = store.all("decisions")
+        out["people"] = {k: {"name": v.get("name"), "dash": v.get("dash"), "active": v.get("active", True), "seen": v.get("seen") or 0, "made": v.get("made") or 0} for k, v in ppl.items() if k != "owner"}
+    return out
+
+
+@app.get("/_rv/state")
+def state(request: Request):
+    key, p = who(request)
+    if not key:
+        return fail("Sign in again.", 401)
+    body = json.dumps(state_for(key, p), separators=(",", ":"), sort_keys=True)
+    etag = '"' + hashlib.sha1(body.encode()).hexdigest()[:20] + '"'
+    if request.headers.get("if-none-match") == etag:
+        return Response(status_code=304, headers={"ETag": etag})
+    return Response(body, media_type="application/json", headers={"ETag": etag, "Cache-Control": "no-store"})
+
+
+async def body_of(request):
+    try:
+        b = await request.json()
+        return b if isinstance(b, dict) else {}
+    except Exception:
+        return {}
+
+
+@app.put("/_rv/marks")
+async def put_marks(request: Request):
+    key, _ = who(request)
+    if not key:
+        return fail("Sign in again.", 401)
+    store.put("marks", key, clean_marks(await body_of(request)))
+    return {"ok": True}
+
+
+@app.put("/_rv/pins")
+async def put_pins(request: Request):
+    key, _ = who(request)
+    if not key:
+        return fail("Sign in again.", 401)
+    store.put("pins", key, clean_pins(await body_of(request)))
+    return {"ok": True}
+
+
+@app.put("/_rv/boards/{bid}")
+async def put_board(bid: str, request: Request):
+    key, _ = who(request)
+    if not key:
+        return fail("Sign in again.", 401)
+    if not ID_RE.match(bid) or (BOARD_IDS and bid not in BOARD_IDS):
+        return fail("No such board.", 404)
+    store.put("boards", f"{key}__{bid}", clean_board(await body_of(request)))
+    return {"ok": True}
+
+
+@app.delete("/_rv/boards/{bid}")
+def delete_board(bid: str, request: Request):
+    key, _ = who(request)
+    if not key:
+        return fail("Sign in again.", 401)
+    if ID_RE.match(bid):
+        store.delete("boards", f"{key}__{bid}")
+    return {"ok": True}
+
+
+@app.put("/_rv/me")
+async def put_me(request: Request):
+    key, p = who(request)
+    if not key:
+        return fail("Sign in again.", 401)
+    b = await body_of(request)
+    cur = dict(people(fresh=True).get(key) or {})
+    if b.get("dash") in DASHBOARDS:
+        cur["dash"] = b["dash"]
+    if key == "owner" and clean_text(b.get("name"), 40).strip():
+        cur["name"] = clean_text(b.get("name"), 40).strip()
+    store.put("people", key, cur)
+    people(fresh=True)
+    return {"ok": True}
+
+
+def owner_only(request):
+    key, _ = who(request)
+    return key == "owner"
+
+
+@app.put("/_rv/decisions/{fid}")
+async def put_decision(fid: str, request: Request):
+    if not owner_only(request):
+        return fail("Only the owner makes the final call.", 403)
+    if not ID_RE.match(fid) or (FEATURE_IDS and fid not in FEATURE_IDS):
+        return fail("No such feature.", 404)
+    b = await body_of(request)
+    d, n = b.get("d") if b.get("d") in DECISIONS else "", clean_text(b.get("n"), 1000)
+    if not d and not n.strip():
+        store.delete("decisions", fid)
+    else:
+        store.put("decisions", fid, {"d": d, "n": n, "t": int(time.time() * 1000)})
+    return {"ok": True}
+
+
+def slug(name):
+    return re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-")[:30]
+
+
+@app.post("/_rv/people")
+async def add_person(request: Request):
+    if not owner_only(request):
+        return fail("Only the owner adds people.", 403)
+    b = await body_of(request)
+    name = clean_text(b.get("name"), 40).strip()
+    if not slug(name):
+        return fail("Type a name.")
+    ppl = people(fresh=True)
+    if len(ppl) >= 200:
+        return fail("That is a lot of people. Remove someone first.")
+    key, n = slug(name), 2
+    while key in ppl or key == "owner":
+        key, n = f"{slug(name)}-{n}", n + 1
+    code = new_code()
+    store.put("people", key, {"name": name, "dash": b.get("dash") if b.get("dash") in DASHBOARDS else "organizer", "code": fingerprint(code), "active": True, "made": int(time.time() * 1000)})
+    people(fresh=True)
+    return {"ok": True, "key": key, "code": code}   # shown to the owner once; only its fingerprint is kept
+
+
+@app.post("/_rv/people/{key}/code")
+def reset_code(key: str, request: Request):
+    if not owner_only(request):
+        return fail("Only the owner does that.", 403)
+    p = people(fresh=True).get(key)
+    if not p or key == "owner":
+        return fail("No such person.", 404)
+    code = new_code()
+    store.put("people", key, {**p, "code": fingerprint(code), "active": True})
+    people(fresh=True)
+    return {"ok": True, "code": code}
+
+
+@app.delete("/_rv/people/{key}")
+def remove_person(key: str, request: Request, wipe: int = 0):
+    if not owner_only(request):
+        return fail("Only the owner does that.", 403)
+    p = people(fresh=True).get(key)
+    if not p or key == "owner":
+        return fail("No such person.", 404)
+    if wipe:   # the person and everything they wrote
+        store.delete("people", key); store.delete("marks", key); store.delete("pins", key)
+        for bid in list(store.all("boards")):
+            if bid.startswith(key + "__"):
+                store.delete("boards", bid)
+    else:      # they can no longer sign in; their review stays in the results
+        store.put("people", key, {**p, "active": False, "code": ""})
+    people(fresh=True)
+    return {"ok": True}
+
+
+@app.get("/{path:path}")
+def site(path: str, request: Request):
+    key, _ = who(request)
+    if path.startswith("_rv/"):
+        return fail("Not found.", 404)
+    if not key:
+        if path in ("", "index.html"):
+            return Response(LOGIN_HTML, media_type="text/html; charset=utf-8", headers={"Cache-Control": "no-store"})
+        return Response("Sign in first.", status_code=401, media_type="text/plain")
+    res = static.serve(path or "index.html", request)
+    return res or Response("Not found.", status_code=404, media_type="text/plain")
