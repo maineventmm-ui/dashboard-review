@@ -136,7 +136,6 @@ a("Organizer: marketing", [
  ("Affiliate links", "/organizer/marketing/affiliate-links", "Organizers", "/organizer/classic/marketing/affiliate-links", "Tracked links for promoters and partners that count their sales."),
  ("Embedded links", "/organizer/tools/embeds", "Organizers", "/organizer/classic/tools/embeds", "Buttons and links to put events on other sites."),
  ("Bio page editor", "/organizer/bio", "Organizers", "/organizer/classic/bio", "Build the link in bio page."),
- ("Storefront editor", "/organizer/storefront", "Organizers", "", "Design the branded store page."),
 ])
 
 a("Organizer: analytics", [

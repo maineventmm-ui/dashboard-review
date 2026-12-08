@@ -70,6 +70,16 @@ edit("store/data.js", [
     ('title: "Company Holiday", sub: "Holiday mixer"', 'title: "Un Official After Party", sub: "Rauw Alejandro concert after party"'),
 ])
 
+# ---- left out of this site: the storefront editor. Storefronts are set up for people, not built from the dashboard ----
+edit("dash/core.js", [('["/organizer/storefront", "Storefront"], ', '')])
+p = SRC.parent / "App.js"
+t = p.read_text()
+if '["/organizer/storefront", "", "Storefront"], ' not in t:
+    sys.exit("App.js: the storefront entry is gone, so the script needs a look")
+p.write_text(t.replace('["/organizer/storefront", "", "Storefront"], ', ''))
+changed["../App.js"] = 1
+edit("vx/orgPages.js", [("['store','Storefront','home'],", "")])      # and its link in the marketing pages' menu
+
 # ---- 2. the organizer's inner pages show Main Event's own shows ----
 # the events list, twice: the same shows and numbers as the home (date, place, capacity, sold, gross)
 LIST = [

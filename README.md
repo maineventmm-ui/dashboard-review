@@ -2,7 +2,12 @@
 
 The Main Event dashboards, with a review layer on top for the team.
 
-Only the dashboards are here. The public site's top bar is hidden and its pages send you back to a dashboard.
+Only the dashboards are here. The storefront editor is left out: storefronts are set up for people, not built
+from the dashboard. The public site's top bar is hidden and its pages send you back to a dashboard.
+
+A first visit starts with a guide: it walks the person through their own dashboard one feature at a time
+(look at it, grade it, say if it stays, write anything, Next), with a bar showing how far they are. Everything
+else stays available in the panel's other tabs.
 
 Each person signs in with their own passcode and:
 

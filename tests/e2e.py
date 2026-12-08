@@ -169,6 +169,16 @@ with sync_playwright() as pw:
     step("A reviewer has no Team tab and no results table", pk.get_by_role("tab", name="Team").count() == 0 and pk.get_by_role("tab", name="Layout").count() == 1)
     so = co.request.get(BASE + "/_rv/state").json()
     step("The owner is sent everyone's", "navi-test" in so["marks"] and "owner__organizer-menu" in so["boards"] and "navi-test" in so["pins"] and "kamm-test" in so["reviewers"])
+    # the guided start: one feature of their own dashboard at a time
+    gtxt = lambda: pk.evaluate("document.querySelector('#me-review').shadowRoot.textContent")
+    step("A first visit opens the guide on their own dashboard", pk.get_by_role("tab", name="Guide").get_attribute("aria-selected") == "true" and "Feature 1 of 67" in gtxt() and "0 of 67 done" in gtxt(), gtxt()[:200])
+    pk.get_by_role("group", name="Grade from 1 to 5").get_by_role("button", name="4").click(); pk.wait_for_timeout(500)
+    step("Grading does not jump ahead on its own", "Feature 1 of 67" in gtxt() and "1 of 67 done" in gtxt())
+    pk.locator("textarea").first.fill("Guide note from Kamm."); pk.get_by_role("button", name="Next", exact=True).click(); pk.wait_for_timeout(2500)
+    kp = co.request.get(BASE + "/_rv/state").json()["pins"].get("kamm-test", {}).get("list", [])
+    step("Next sends what they typed and moves to the next feature", "Feature 2 of 67" in gtxt() and pk.evaluate("window.__tkzPath") != "/dashboard/promoter" and len(kp) == 1 and kp[0]["text"] == "Guide note from Kamm." and bool(kp[0]["fid"]), str(kp)[:160])
+    pk.screenshot(path=SHOTS + "/dr-guide.png")
+    step("The storefront editor is not part of this site", not pk.evaluate("window.__REVIEW_DATA.features.some(f => /storefront/i.test(f.title + f.page))"))
     co.request.delete(BASE + "/_rv/people/kamm-test?wipe=1")
 
     # moving whole sections on the live screen, and only the dashboards are here
@@ -193,6 +203,8 @@ with sync_playwright() as pw:
     pa.reload(); pa.wait_for_timeout(5000)
     step("It is still that way after a reload", pa.evaluate(LEFT, "Next payout") < pa.evaluate(LEFT, "Recent buyers"))
     pa.evaluate("window.__tkzNavigate('/events/rnb-only-atl')"); pa.wait_for_timeout(1500)
+    pa.evaluate("window.__tkzNavigate('/organizer/storefront')"); pa.wait_for_timeout(1500)
+    step("The storefront editor's page sends you back too", pa.evaluate("window.__tkzPath") == "/dashboard/promoter")
     step("A page from the public site sends you back to the dashboards", pa.evaluate("window.__tkzPath") == "/dashboard/promoter" and "only has the dashboards" in pa.evaluate(SR + ".textContent"))
     pr.reload(); pr.wait_for_timeout(5000)
     if pr.get_by_role("button", name="Close the review panel").count(): pr.get_by_role("button", name="Close the review panel").click(); pr.wait_for_timeout(300)

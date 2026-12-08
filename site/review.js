@@ -18,7 +18,7 @@
   // ---------- this site is only the dashboards: the public site's header and pages are left out ----------
   var ALLOW = {};
   F.forEach(function (f) { var seg = String(f.open || f.page || "").split("/")[1]; if (seg && seg !== "events") ALLOW[seg] = 1; });
-  function onSite(p) { p = String(p || ""); if (ALLOW[p.split("/")[1] || ""]) return true; for (var i = 0; i < F.length; i++) if (F[i]._rx && F[i]._rx.test(p)) return true; return false; }
+  function onSite(p) { p = String(p || ""); if (/^\/organizer\/storefront/.test(p)) return false; if (ALLOW[p.split("/")[1] || ""]) return true; for (var i = 0; i < F.length; i++) if (F[i]._rx && F[i]._rx.test(p)) return true; return false; }
   (function () {
     var st = document.createElement("style"), last = "";
     st.textContent = "#root header.sb2{display:none!important}html.me-rv-away #root{visibility:hidden}";
@@ -71,6 +71,7 @@
   var S = {
     who: lsGet("me-review-who"), open: !!ui.open, tab: ui.tab || "page", path: window.__tkzPath || "",
     q: "", fdash: ui.fdash || "mine", todo: false, sort: "low",
+    gd: { dash: (ui.gd && ui.gd.dash) || "", id: (ui.gd && ui.gd.id) || "", end: false }, drafts: {},
     mode: "connecting", note: "", durable: true,
     data: { reviewers: {}, marks: {}, pins: {}, boards: {}, screens: {}, decisions: {}, people: {} },
     board: { open: !!ui.board, id: ui.boardId || "organizer-menu", whose: "", preview: !!ui.preview, ptab: 0, acc: {} },
@@ -87,7 +88,7 @@
   function vk(id, v) { return (v || view()) === "m" ? id + VS : id; }
   var cache = lsGet("me-review-data");
   if (cache && cache.marks) { S.data.marks = cache.marks || {}; S.data.boards = cache.boards || {}; S.data.screens = cache.screens || {}; S.data.reviewers = cache.reviewers || {}; }
-  function saveUi() { ssSet("me-review-ui", { open: S.open, tab: S.tab, fdash: S.fdash, board: S.board.open, boardId: S.board.id, preview: S.board.preview, results: S.results.open, view: S.view }); }
+  function saveUi() { ssSet("me-review-ui", { open: S.open, tab: S.tab, fdash: S.fdash, board: S.board.open, boardId: S.board.id, preview: S.board.preview, results: S.results.open, view: S.view, gd: { dash: S.gd.dash, id: S.gd.id } }); }
   function me() { return S.who ? S.who.key : ""; }
 
   // ---------- saving: the site keeps everyone's work, this device keeps a safety copy ----------
@@ -285,7 +286,8 @@
     ".who{all:unset;display:inline-flex;align-items:center;gap:6px;padding:5px 9px;border-radius:999px;background:var(--bg3);font-weight:600;font-size:12px;max-width:130px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;cursor:pointer}",
     ".dot{width:7px;height:7px;border-radius:50%;background:var(--mut);flex:none}.dot.ok{background:var(--ok)}.dot.warn{background:var(--gold)}",
     ".note{margin:0;padding:8px 14px;background:rgba(251,191,36,.08);color:#FDE68A;font-size:12px;border-bottom:1px solid var(--line)}",
-    ".tabs{display:flex;gap:2px;padding:8px 10px 0;border-bottom:1px solid var(--line)}",
+    ".tabs{display:flex;gap:2px;padding:8px 10px 0;border-bottom:1px solid var(--line);overflow-x:auto}.tabs button{white-space:nowrap!important}",
+    ".pb{height:8px;border-radius:999px;background:var(--line);overflow:hidden;margin:8px 0 10px}.pb i{display:block;height:100%;background:var(--acc);border-radius:999px;transition:width .25s}.gdc{border-color:var(--acc)}.gdf{flex:none;display:flex;align-items:center;gap:10px;padding:10px 14px calc(10px + env(safe-area-inset-bottom,0px));border-top:1px solid var(--line);background:rgba(14,17,23,.98)}.gdf .btn{min-width:84px}.lnk.sm{font-size:12px}@media (max-width:719px){.drawer.gd{height:62vh}.drawer.gd .vbar{display:none}}",
     ".tabs button{all:unset;cursor:pointer;padding:8px 11px;border-radius:8px 8px 0 0;color:var(--mut);font-weight:600;font-size:12.5px;border-bottom:2px solid transparent}.tabs button[aria-selected=true]{color:var(--ink);border-bottom-color:var(--acc)}",
     ".body{flex:1;overflow:auto;padding:14px;display:flex;flex-direction:column;gap:14px;overscroll-behavior:contain}",
     ".card{background:var(--bg2);border:1px solid var(--line);border-radius:12px;padding:12px}",
@@ -439,11 +441,13 @@
     }
     box.appendChild(h("span", { class: "lab", text: compact ? "Say something about it" : "How do you feel about this feature?" }));
     var ta = h("textarea", { placeholder: "Write whatever you think. It goes to " + ownerName() + " and clears from your screen.", "aria-label": "Your feedback on " + f.title, maxlength: "1500" });
+    ta.value = S.drafts[f.id] || "";
+    ta.addEventListener("input", function () { S.drafts[f.id] = ta.value; });
     if (compact) ta.style.minHeight = "56px";
     var send = h("button", { class: "btn sm pri", type: "button", onclick: function () {
       var text = ta.value.trim(); if (!text) { ta.focus(); return; }
       send.disabled = true;
-      sendFeedback({ fid: f.id, path: normPath(S.path), text: text }, function (ok) { send.disabled = false; if (ok) { ta.value = ""; ta.blur(); render(true); } });
+      sendFeedback({ fid: f.id, path: normPath(S.path), text: text }, function (ok) { send.disabled = false; if (ok) { ta.value = ""; delete S.drafts[f.id]; ta.blur(); render(true); } });
     } }, ["Send"]);
     box.appendChild(ta);
     box.appendChild(h("div", { class: "row", style: "margin-top:8px" }, [h("span", { class: "sp" }), send]));
@@ -458,8 +462,47 @@
     return box;
   }
 
+  // ---------- the guided review: one feature of your dashboard at a time ----------
+  var gdFoot = null;
+  function gdList() { var d = DASH[S.gd.dash] ? S.gd.dash : ((S.who && S.who.dash) || "organizer"); S.gd.dash = d; return F.filter(function (f) { return f.dash === d; }); }
+  function gdDone(list) { return list.filter(function (f) { var m = mark(f.id); return m.g || m.v; }).length; }
+  function gdGo(f) { S.gd.id = f ? f.id : ""; S.gd.end = !f; saveUi(); if (f) goTo(f.open, f.dash); render(true); }
+  function tabGuide() {
+    var out = [], list = gdList(), done = gdDone(list), cur = S.gd.end ? null : (FB[S.gd.id] && FB[S.gd.id].dash === S.gd.dash ? FB[S.gd.id] : null);
+    if (!cur && !S.gd.end) { cur = list.filter(function (f) { var m = mark(f.id); return !(m.g || m.v); })[0] || null; S.gd.id = cur ? cur.id : ""; if (!cur) S.gd.end = true; }      // it stays on this one until they tap Next
+    var sel = dashSelect(S.gd.dash); sel.setAttribute("aria-label", "Which dashboard to go through");
+    sel.onchange = function () { S.gd.dash = sel.value; S.gd.id = ""; S.gd.end = false; S.gd.pick = false; saveUi(); render(true); };
+    gdFoot = null;
+    out.push(h("div", { class: "card", style: "padding:10px 12px" }, [h("div", { class: "row" }, [h("span", { class: "sm" }, [h("b", { text: done + " of " + list.length + " done" }), " · " + DASH[S.gd.dash].name]), h("span", { class: "sp" }), h("button", { class: "lnk sm", type: "button", onclick: function () { S.gd.pick = !S.gd.pick; render(true); } }, ["Change dashboard"])]),
+      h("div", { class: "pb", role: "progressbar", "aria-valuemin": "0", "aria-valuemax": String(list.length), "aria-valuenow": String(done), "aria-label": "How far through this dashboard you are" }, [h("i", { style: "width:" + (done / Math.max(1, list.length) * 100) + "%" })]), S.gd.pick ? sel : null]));
+    if (!cur) {
+      var left = list.length - done;
+      out.push(h("div", { class: "card" }, [h("p", { class: "eyebrow", text: left ? "End of the list" : "All done" }), h("h3", { text: left ? "You went through all of it. " + left + " still have no grade." : "That's the whole " + DASH[S.gd.dash].name + " dashboard. Thank you." }),
+        h("p", { class: "desc", text: "Everything you graded and wrote is already with " + ownerName() + ". If you have more in you:" }),
+        h("div", { class: "row", style: "margin-top:10px;flex-wrap:wrap" }, [
+          left ? h("button", { class: "btn dash pri", type: "button", onclick: function () { S.gd.end = false; gdGo(list.filter(function (f) { var m = mark(f.id); return !(m.g || m.v); })[0]); } }, ["Do the ones I skipped"]) : null,
+          h("button", { class: "btn dash", type: "button", onclick: function () { goTo(DASH[S.gd.dash].home, S.gd.dash); setTimeout(function () { startArrange(true); }, 900); } }, ["Move its home screen around"]),
+          h("button", { class: "btn dash", type: "button", onclick: function () { S.gd.end = false; gdGo(list[0]); } }, ["Go back through them"])])]));
+      return out;
+    }
+    var i = list.indexOf(cur), ed = markEditor(cur, true), ta = ed.querySelector("textarea"), onIt = pageFeature() === cur;
+    function step(d) {
+      var nxt = list[i + d] || null, text = ta ? ta.value.trim() : "";
+      if (d > 0 && text) { sendFeedback({ fid: cur.id, path: normPath(S.path), text: text }, function (ok) { if (ok) { delete S.drafts[cur.id]; gdGo(nxt); } }); return; }
+      if (d < 0 && !nxt) return;
+      gdGo(nxt);
+    }
+    out.push(h("div", { class: "card gdc" }, [h("p", { class: "eyebrow", text: "Feature " + (i + 1) + " of " + list.length + " · " + cur.area }), h("h3", { text: cur.title }), h("p", { class: "desc", text: cur.desc }),
+      onIt ? h("p", { class: "mut sm", text: narrow() ? "It's on the screen behind this panel. Close the panel to look, then tap Review to come back." : "It's on the screen now. Try it, then grade it." }) : h("button", { class: "btn sm", type: "button", style: "margin-top:8px", onclick: function () { goTo(cur.open, cur.dash); if (narrow()) { S.open = false; saveUi(); render(true); } } }, ["Show it to me"]),
+      ed]));
+    gdFoot = h("div", { class: "gdf" }, [h("button", { class: "btn", type: "button", disabled: i === 0, onclick: function () { step(-1); } }, ["Back"]), h("span", { class: "mut sm sp", style: "text-align:center", text: "Not sure? Tap Next." }), h("button", { class: "btn pri", type: "button", onclick: function () { step(1); } }, [i === list.length - 1 ? "Finish" : "Next"])]);
+    return out;
+  }
+
   function tabPage() {
     var out = [], f = pageFeature(), secs = pageSections();
+    var gl = gdList(), gn = gdDone(gl);
+    out.push(h("div", { class: "card", style: "padding:10px 12px" }, [h("div", { class: "row" }, [h("span", { class: "sm" }, [h("b", { text: "Guided review" }), " · " + gn + " of " + gl.length + " done"]), h("span", { class: "sp" }), h("button", { class: "btn sm pri", type: "button", onclick: function () { S.tab = "guide"; saveUi(); render(true); } }, [gn ? "Continue" : "Start"])])]));
     if (f) {
       out.push(h("div", { class: "card" }, [h("p", { class: "eyebrow", text: (DASH[f.dash] || {}).name + " · " + f.area }), h("h3", { text: f.title }), h("p", { class: "desc", text: f.desc }), h("p", { class: "path", text: f.page }), markEditor(f)]));
     } else {
@@ -630,12 +673,14 @@
     if (S.note) d.appendChild(h("p", { class: "note", text: S.note }));
     d.appendChild(h("div", { class: "vbar" }, [viewSeg(), h("span", { class: "mut sm", text: view() === "m" ? "Starts as a copy of desktop" : "Reviewing the desktop version" })]));
     var tabs = h("div", { class: "tabs", role: "tablist" });
-    [["page", "This screen"], ["features", "Features"], ["layout", "Layout"]].concat(S.who.owner ? [["team", "Team"], ["people", "People"]] : []).forEach(function (t) { tabs.appendChild(h("button", { type: "button", role: "tab", "aria-selected": S.tab === t[0] ? "true" : "false", text: t[1], onclick: function () { S.tab = t[0]; saveUi(); render(true); } })); });
+    [["guide", "Guide"], ["page", "This screen"], ["features", "Features"], ["layout", "Layout"]].concat(S.who.owner ? [["team", "Team"], ["people", "People"]] : []).forEach(function (t) { tabs.appendChild(h("button", { type: "button", role: "tab", "aria-selected": S.tab === t[0] ? "true" : "false", text: t[1], onclick: function () { S.tab = t[0]; saveUi(); render(true); } })); });
     d.appendChild(tabs);
     var body = h("div", { class: "body" });
-    var parts = S.tab === "features" ? tabFeatures() : S.tab === "layout" ? tabLayout() : S.tab === "team" ? tabTeam() : S.tab === "people" ? tabPeople() : tabPage();
+    if (S.tab === "guide") d.classList.add("gd");
+    var parts = S.tab === "guide" ? tabGuide() : S.tab === "features" ? tabFeatures() : S.tab === "layout" ? tabLayout() : S.tab === "team" ? tabTeam() : S.tab === "people" ? tabPeople() : tabPage();
     parts.forEach(function (p) { body.appendChild(p); });
     d.appendChild(body);
+    if (S.tab === "guide" && gdFoot) d.appendChild(gdFoot);       // Back and Next stay in reach under the scrolling part
     layer.drawer.appendChild(d);
     void f;
   }
@@ -656,15 +701,17 @@
       if (moved || (body.name && body.name !== w.name)) call("PUT", "/me", body).then(refresh, function (e) { if (e.code !== "signedout") toast("That didn't save. Try again."); });
       S.who.dash = sel.value; if (body.name) S.who.name = body.name;
       lsSet("me-review-welcomed", w.key);
-      S.signin = false; S.open = true; S.fdash = "mine"; saveUi(); render(true);
+      S.signin = false; S.open = true; S.fdash = "mine";
+      if (first) { S.tab = "guide"; S.gd.dash = sel.value; S.gd.id = ""; S.gd.end = false; }      // a first visit starts with the guide, one feature at a time
+      saveUi(); render(true);
       if (first || moved) goTo(DASH[sel.value].home, sel.value);
     }
     return h("div", { class: "modal", role: "dialog", "aria-modal": "true", "aria-label": first ? "Welcome" : "Your settings" }, [h("div", { class: "box" }, [
       h("p", { class: "eyebrow", text: "Main Event dashboards · team review" }),
       h("h2", { text: first ? (w.name ? "Welcome, " + w.name.split(" ")[0] : "Welcome") : "Your settings" }),
-      first ? h("p", { class: "desc", text: "Use the dashboards like you normally would. Grade each feature, say what should happen to it, comment on anything you see, and arrange the layout the way you'd want it. It saves as you go." }) : null,
+      first ? h("p", { class: "desc", text: "We'll walk you through your dashboard one feature at a time. For each one: look at it, give it a grade, say if it should stay, and write anything you think. It takes a few seconds each and saves as you go. You can stop and pick up later." }) : null,
       name ? h("span", { class: "lab", text: "Your name" }) : null, name,
-      h("span", { class: "lab", text: "The dashboard you use most" }), sel,
+      h("span", { class: "lab", text: first ? "Which dashboard is yours" : "The dashboard you use most" }), sel,
       h("p", { class: "mut sm", style: "margin-top:10px", text: w.owner ? "You see everything the team grades, writes and arranges. They each see only their own." : "Only " + ownerName() + " sees your grades, comments and layouts. Nobody else on the team does." }),
       h("div", { class: "row", style: "margin-top:16px" }, [
         first ? null : h("button", { class: "btn", type: "button", onclick: function () { call("POST", "/logout").then(function () { location.reload(); }, function () { location.reload(); }); } }, ["Sign out"]),
