@@ -332,7 +332,7 @@ def state_for(key, p):
     reviewers = {k: {"name": v.get("name") or k, "dash": v.get("dash") or "organizer"} for k, v in ppl.items() if k != "owner"}
     reviewers["owner"] = {"name": owner_profile()["name"], "dash": owner_profile()["dash"]}
     out = {
-        "me": {"key": key, "name": p.get("name") or key, "dash": p.get("dash") or "organizer", "owner": key == "owner"},
+        "me": {"key": key, "name": p.get("name") or key, "dash": p.get("dash") or "organizer", "owner": key == "owner", "seen": int((ppl.get("owner") or {}).get("seen") or 0) if key == "owner" else 0},
         "reviewers": reviewers, "marks": store.all("marks"), "boards": store.all("boards"),
         "durable": store.durable and SECRET_SET,
     }
@@ -370,7 +370,12 @@ async def put_marks(request: Request):
     key, _ = who(request)
     if not key:
         return fail("Sign in again.", 401)
-    store.put("marks", key, clean_marks(await body_of(request)))
+    doc = clean_marks(await body_of(request))
+    old, now = ((store.all("marks").get(key) or {}).get("f") or {}), int(time.time() * 1000)
+    same = lambda a, b: all(a.get(k) == b.get(k) for k in ("g", "v", "w"))
+    for fid, m in doc["f"].items():     # when each grade or call last changed, by this site's clock
+        m["s"] = old[fid].get("s", 0) if fid in old and same(old[fid], m) else now
+    store.put("marks", key, doc)
     return {"ok": True}
 
 
@@ -418,7 +423,9 @@ async def put_board(bid: str, request: Request):
         return fail("Sign in again.", 401)
     if not ID_RE.match(bid) or (BOARD_IDS and base_id(bid) not in BOARD_IDS):
         return fail("No such board.", 404)
-    store.put("boards", f"{key}__{bid}", clean_board(await body_of(request)))
+    doc = clean_board(await body_of(request))
+    doc["s"] = int(time.time() * 1000)
+    store.put("boards", f"{key}__{bid}", doc)
     return {"ok": True}
 
 
@@ -443,6 +450,8 @@ async def put_me(request: Request):
         cur["dash"] = b["dash"]
     if key == "owner" and clean_text(b.get("name"), 40).strip():
         cur["name"] = clean_text(b.get("name"), 40).strip()
+    if key == "owner" and b.get("seen"):
+        cur["seen"] = int(time.time() * 1000)   # everything up to now has been read
     store.put("people", key, cur)
     people(fresh=True)
     return {"ok": True}

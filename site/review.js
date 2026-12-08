@@ -105,7 +105,7 @@
     var first = !loaded; loaded = true;
     S.who = st.me; lsSet("me-review-who", st.me);
     S.data.reviewers = st.reviewers || {}; S.data.decisions = st.decisions || {}; S.data.people = st.people || {}; S.durable = st.durable !== false;
-    S.data.pins = st.pins || {}; S.sent = st.sent || 0;
+    S.data.pins = st.pins || {}; S.sent = st.sent || 0; S.seen = (st.me && st.me.seen) || 0;
     ["marks", "boards"].forEach(function (coll) {
       var next = {}, cur = S.data[coll] || {}, srv = st[coll] || {};
       Object.keys(srv).forEach(function (id) {
@@ -176,11 +176,27 @@
     call("POST", "/feedback", item).then(function () { S.sent = (S.sent || 0) + 1; toast("Sent to " + ownerName() + ". Thanks."); if (S.who.owner) refresh(); if (done) done(true); },
       function (e) { if (e.code !== "signedout") toast(e.code === "network" ? "Couldn't send. Check your connection and try again." : (e.message || "Couldn't send. Try again.")); if (done) done(false); });
   }
+  // What came in since the owner last cleared it: comments, grades and calls, layouts. Nothing here is the owner's own.
+  function isNew(t) { return !!(S.who && S.who.owner) && (t || 0) > (S.seen || 0); }
+  function fresh() {
+    var out = { comments: 0, grades: 0, layouts: 0, people: {}, fids: {}, n: 0 };
+    if (!S.who || !S.who.owner) return out;
+    allFeedback().forEach(function (x) { if (x.key !== me() && isNew(x.p.t)) { out.comments++; out.people[x.key] = 1; if (x.p.fid) out.fids[x.p.fid] = 1; } });
+    Object.keys(S.data.marks).forEach(function (k) { if (k === me()) return; var f = (S.data.marks[k] || {}).f || {}; Object.keys(f).forEach(function (id) { if (isNew(f[id].s || f[id].t)) { out.grades++; out.people[k] = 1; out.fids[id.slice(-VS.length) === VS ? id.slice(0, -VS.length) : id] = 1; } }); });
+    Object.keys(S.data.boards).forEach(function (k) { var p = bparts(k); if (p.who !== me() && isNew((S.data.boards[k] || {}).s || (S.data.boards[k] || {}).t)) { out.layouts++; out.people[p.who] = 1; } });
+    out.n = out.comments + out.grades + out.layouts;
+    return out;
+  }
+  function freshText(n) {
+    var part = function (c, one, many) { return c ? c + " " + (c === 1 ? one : many) : ""; };
+    return [part(n.comments, "comment", "comments"), part(n.grades, "grade or call", "grades and calls"), part(n.layouts, "layout", "layouts")].filter(Boolean).join(", ");
+  }
+  function clearFresh() { call("PUT", "/me", { seen: true }).then(function () { S.onlyNew = false; if (S.results.show === "new") S.results.show = ""; toast("Cleared. New things will show up here."); refresh(); }, function (e) { if (e.code !== "signedout") toast(e.message || "That didn't save."); }); }
   function dropFeedback(x) { call("DELETE", "/feedback/" + x.key + "/" + x.p.id).then(refresh, function (e) { toast(e.message || "That didn't work."); }); }
   function feedbackRow(x, showWhere) {
     var f = FB[x.p.fid];
     return h("div", { class: "pin", "data-pin": x.p.id }, [h("div", { class: "x" }, [
-      h("div", { class: "row" }, [h("b", { text: nameOf(x.key) }), h("span", { class: "chip", text: VNAMES[x.p.view === "m" ? "m" : "d"] }), h("span", { class: "mut sm", text: ago(x.p.t) }), h("span", { class: "sp" }), h("button", { class: "ib", type: "button", title: "Clear this once you've read it", "aria-label": "Clear this comment", onclick: function () { dropFeedback(x); } }, ["×"])]),
+      h("div", { class: "row" }, [h("b", { text: nameOf(x.key) }), x.key !== me() && isNew(x.p.t) ? h("span", { class: "chip new", text: "New" }) : null, h("span", { class: "chip", text: VNAMES[x.p.view === "m" ? "m" : "d"] }), h("span", { class: "mut sm", text: ago(x.p.t) }), h("span", { class: "sp" }), h("button", { class: "ib", type: "button", title: "Clear this once you've read it", "aria-label": "Clear this comment", onclick: function () { dropFeedback(x); } }, ["×"])]),
       showWhere || x.p.spot ? h("div", { class: "on", text: (showWhere && f ? f.title : "") + (showWhere && f && x.p.spot ? " · " : "") + (x.p.spot ? "On: " + (x.p.label || "a spot on the screen") : "") }) : null,
       h("p", { text: x.p.text }),
       showWhere && f ? h("button", { class: "btn sm", type: "button", style: "margin-top:6px", onclick: function () { S.results.open = false; S.open = true; S.tab = "page"; saveUi(); goTo(f.open, f.dash); render(true); } }, ["Open it"]) : null,
@@ -230,6 +246,7 @@
     ".w :focus-visible{outline:2px solid var(--acc);outline-offset:2px}",
     ".launch{position:fixed;right:0;top:42%;pointer-events:auto;display:flex;align-items:center;gap:8px;padding:12px 12px 12px 14px;border:1px dashed var(--acc);border-right:0;border-radius:12px 0 0 12px;background:rgba(14,17,23,.94);color:#E0F2FE;font-weight:600;box-shadow:0 10px 30px rgba(0,0,0,.5);writing-mode:vertical-rl;letter-spacing:.04em}",
     ".launch.say{top:calc(42% + 150px);border-color:var(--gold);color:#FDE68A;padding:12px}",
+    ".launch i.nw{background:var(--gold);color:#201400}.chip.new{background:var(--gold);color:#201400}.newbar{border-color:rgba(251,191,36,.55);background:rgba(251,191,36,.07)}",
     ".launch i{writing-mode:horizontal-tb;font-style:normal;background:var(--acc);color:var(--accink);border-radius:999px;padding:2px 7px;font-size:11px;font-weight:700;font-variant-numeric:tabular-nums}",
     ".drawer{position:fixed;top:0;right:0;bottom:0;width:min(408px,100vw);pointer-events:auto;display:flex;flex-direction:column;background:var(--bg);border-left:1px solid var(--line);box-shadow:-18px 0 50px rgba(0,0,0,.55)}",
     "@media (max-width:719px){.drawer{top:auto;left:0;width:100vw;height:72vh;border-left:0;border-top:1px solid var(--line);border-radius:16px 16px 0 0;padding-bottom:env(safe-area-inset-bottom,0px)}.launch{top:auto;bottom:calc(200px + env(safe-area-inset-bottom,0px))}.launch.say{top:auto;bottom:calc(84px + env(safe-area-inset-bottom,0px))}}",
@@ -278,6 +295,7 @@
     ".ch{padding:10px 10px 6px}.ch input{font-weight:700;background:transparent;border-color:transparent;padding:5px 6px}.ch input:hover,.ch input:focus{border-color:var(--line);background:var(--bg)}.ch .cname{font-weight:700;padding:5px 6px}.cm{display:flex;gap:4px;align-items:center;margin-top:4px}.cm select{width:auto;padding:4px 24px 4px 8px;font-size:11.5px;border-radius:999px}.cm .ib{width:26px;height:26px}.cnt{margin-left:auto;color:var(--mut);font-size:11.5px;font-variant-numeric:tabular-nums}",
     ".cl{flex:1;overflow:auto;padding:4px 8px 8px;min-height:44px;display:flex;flex-direction:column;gap:6px}",
     ".bc{position:relative;display:flex;gap:6px;align-items:flex-start;background:var(--bg3);border:1px solid var(--line);border-radius:9px;padding:8px 6px 8px 4px;user-select:none;-webkit-user-select:none}.bc.drag{opacity:.35}.bc .gr{flex:none;width:18px;align-self:stretch;display:flex;align-items:center;justify-content:center;color:#5B667B;cursor:grab;touch-action:none}.bc .tx{flex:1;min-width:0}.bc .tx b{display:block;font-weight:600;font-size:12.5px;line-height:1.3}.bc .tx span{display:block;color:var(--mut);font-size:11px;margin-top:2px}.bc.idea{border-style:dashed;border-color:var(--acc)}.bc .mg{display:flex;gap:4px;flex-wrap:wrap;margin-top:5px}.bc .mg button{all:unset;cursor:pointer;font-size:10.5px;font-weight:700;padding:2px 6px;border-radius:999px;background:rgba(196,161,255,.16);color:#E3D4FF}",
+    "@media (max-width:719px){.col{width:min(262px,82vw)}.bc .ib{width:34px;height:34px}.menu button{padding:12px 12px;font-size:14px}.bh{flex-wrap:wrap;row-gap:8px}}",
     ".bc .ib{width:24px;height:24px}.menu{position:fixed;pointer-events:auto;min-width:190px;max-width:280px;max-height:60vh;overflow:auto;background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:6px;box-shadow:0 18px 44px rgba(0,0,0,.6)}.menu button{all:unset;cursor:pointer;display:block;width:100%;padding:8px 10px;border-radius:7px;font-size:12.5px;box-sizing:border-box}.menu button:hover{background:var(--bg3)}.menu .mh{padding:6px 10px 4px;color:var(--mut);font-size:10.5px;font-weight:700;letter-spacing:.07em;text-transform:uppercase}",
     ".ghost{position:fixed;pointer-events:none;width:246px;opacity:.95;transform:rotate(2deg);box-shadow:0 18px 40px rgba(0,0,0,.6);z-index:5}.ins{height:3px;border-radius:2px;background:var(--acc);margin:-2px 0}",
     ".addc{all:unset;cursor:pointer;margin:0 8px 8px;padding:7px;border-radius:8px;border:1px dashed var(--line);color:var(--mut);text-align:center;font-size:12px;font-weight:600}.addc:hover{color:var(--ink);border-color:var(--acc)}.addg{flex:none;width:200px;all:unset;cursor:pointer;padding:14px;border-radius:12px;border:1px dashed var(--line);color:var(--mut);font-weight:600;text-align:center;box-sizing:border-box}",
@@ -363,7 +381,7 @@
     layer.launch.textContent = "";
     if (S.open || S.board.open || S.results.open || S.pick || !S.who) return;
     var total = F.length, n = reviewed(me());
-    layer.launch.appendChild(h("button", { class: "launch", "aria-label": "Open the review panel", onclick: function () { S.open = true; saveUi(); render(true); } }, [h("i", { text: n + "/" + total }), "Review"]));
+    layer.launch.appendChild(h("button", { class: "launch", "aria-label": "Open the review panel", onclick: function () { S.open = true; saveUi(); render(true); } }, [h("i", { text: n + "/" + total }), "Review", fresh().n ? h("i", { class: "nw", text: fresh().n + " new" }) : null]));
     layer.launch.appendChild(h("button", { class: "launch say", "aria-label": "Comment on something on this screen", onclick: function () { S.pick = true; S.pickBack = false; render(true); } }, ["Comment"]));
   }
 
@@ -534,9 +552,15 @@
     });
     out.push(tc);
     if (S.who.owner) {
-      var all = allFeedback(), lc = h("div", { class: "card" }, [h("h4", { text: "What people wrote · " + all.length }), all.length ? null : h("p", { class: "mut sm", text: "Nothing yet. Everything the team writes lands here, newest first. Only you see it." })]);
+      var nw = fresh(), every = allFeedback(), all = S.onlyNew ? every.filter(function (x) { return x.key !== me() && isNew(x.p.t); }) : every;
+      var lc = h("div", { class: "card" }, [h("div", { class: "row" }, [h("h4", { text: "What people wrote · " + all.length, style: "margin:0" }), h("span", { class: "sp" }), nw.comments ? h("button", { class: "btn sm", type: "button", "aria-pressed": S.onlyNew ? "true" : "false", onclick: function () { S.onlyNew = !S.onlyNew; render(true); } }, [S.onlyNew ? "Show all" : "Only new"]) : null]), all.length ? null : h("p", { class: "mut sm", text: S.onlyNew ? "Nothing new." : "Nothing yet. Everything the team writes lands here, newest first. Only you see it." })]);
       all.slice(0, 40).forEach(function (x) { lc.appendChild(feedbackRow(x, true)); });
       out.splice(1, 0, lc);
+      if (nw.n) {
+        var names = Object.keys(nw.people).map(nameOf);
+        out.unshift(h("div", { class: "card newbar" }, [h("p", { class: "eyebrow", style: "color:var(--gold)", text: "New since you last cleared" }), h("h3", { text: freshText(nw) }), h("p", { class: "desc", text: "From " + names.slice(0, 4).join(", ") + (names.length > 4 ? " and " + (names.length - 4) + " more" : "") + ". They stay marked New until you clear them, so nothing slips by." }),
+          h("div", { class: "row", style: "margin-top:10px" }, [h("button", { class: "btn sm pri", type: "button", onclick: function () { S.results.open = true; S.results.show = "new"; S.open = false; saveUi(); render(true); } }, ["See the new ones"]), h("button", { class: "btn sm", type: "button", onclick: clearFresh }, ["Mark all read"])])]));
+      }
     }
     return out;
   }
@@ -659,11 +683,12 @@
     decTimers[fid] = setTimeout(function () { call("PUT", "/decisions/" + fid, { d: cur.d || "", n: cur.n || "" }).then(function () { etag = ""; }, function (e) { if (e.code !== "signedout") toast(e.message || "That call didn't save."); }); }, soon ? 700 : 0);
   }
   function resultRows() {
-    var R = S.results, ql = R.q.trim().toLowerCase(), owner = S.who.owner;
+    var R = S.results, ql = R.q.trim().toLowerCase(), owner = S.who.owner, NW = fresh();
     var rows = F.map(function (f) { return { f: f, t: tally(f.id), d: dec(f.id) }; }).filter(function (r) {
       var touched = r.t.n || r.t.keep || r.t.improve || r.t.combine || r.t.cut || r.t.notes;
       if (R.dash !== "all" && r.f.dash !== R.dash) return false;
       if (ql && (r.f.title + " " + r.f.area).toLowerCase().indexOf(ql) < 0) return false;
+      if (R.show === "new") return !!NW.fids[r.f.id];
       if (R.show === "reviewed") return !!touched;
       if (R.show === "need") return !!touched && !(r.d && r.d.d);
       if (R.show === "decided") return !!(r.d && r.d.d);
@@ -692,7 +717,7 @@
     var ds = h("select", { "aria-label": "Dashboard", onchange: function () { R.dash = ds.value; render(true); } }, [h("option", { value: "all", text: "All dashboards" })]);
     DATA.dash.forEach(function (d) { var o = h("option", { value: d.id, text: d.name }); if (R.dash === d.id) o.selected = true; ds.appendChild(o); });
     var sh = h("select", { "aria-label": "Which features", onchange: function () { R.show = sh.value; render(true); } });
-    [["", "Every feature"], ["reviewed", "Reviewed by someone"]].concat(owner ? [["need", "Needs your call"], ["decided", "You've decided"]] : []).forEach(function (o) { var op = h("option", { value: o[0], text: o[1] }); if (R.show === o[0]) op.selected = true; sh.appendChild(op); });
+    [["", "Every feature"], ["reviewed", "Reviewed by someone"]].concat(owner ? [["new", "New since you last cleared"], ["need", "Needs your call"], ["decided", "You've decided"]] : []).forEach(function (o) { var op = h("option", { value: o[0], text: o[1] }); if (R.show === o[0]) op.selected = true; sh.appendChild(op); });
     var so = h("select", { "aria-label": "Sort", onchange: function () { R.sort = so.value; render(true); } });
     [["low", "Lowest grade first"], ["high", "Highest grade first"], ["cut", "Most cut or combine calls"], ["notes", "Most notes"], ["list", "In list order"]].forEach(function (o) { var op = h("option", { value: o[0], text: o[1] }); if (R.sort === o[0]) op.selected = true; so.appendChild(op); });
     var q = h("input", { type: "text", placeholder: "Search", "aria-label": "Search features", value: R.q, oninput: function () { R.q = q.value; drawBody(); } });
@@ -700,13 +725,14 @@
     var head = h("div", { class: "bh" }, [h("h2", { text: "Results" }), viewSeg(true), ds, sh, so, q, h("span", { class: "sp" }), owner ? h("span", { class: "mut sm", text: decided + " of " + F.length + " decided" }) : null, h("button", { class: "btn sm", type: "button", onclick: downloadCsv }, ["Download CSV"]), h("button", { class: "btn sm pri", type: "button", onclick: function () { R.open = false; S.open = true; S.tab = "team"; saveUi(); render(true); } }, ["Done"])]);
     var cols = ["Feature", "Grade", "Keep", "Improve", "Combine", "Cut", "Comments"].concat(owner ? ["Your decision"] : []);
     var tb = h("tbody"), table = h("table", { class: "rt" }, [h("thead", null, [h("tr", null, cols.map(function (c, i) { return h("th", { scope: "col", class: i > 0 && i < 7 ? "n" : "", text: c }); }))]), tb]);
+    var NWR = fresh();
     function drawBody() {
       rows = resultRows(); tb.textContent = "";
       if (!rows.length) { tb.appendChild(h("tr", null, [h("td", { colspan: String(cols.length), class: "mut", style: "padding:28px 8px", text: R.show === "need" ? "Nothing is waiting on you." : "Nothing matches." })])); return; }
       rows.forEach(function (r) {
         var f = r.f, t = r.t, open = !!S.expand["r-" + f.id], num = function (v, cls) { return h("td", { class: "n" }, [v ? h("span", { class: "chip " + cls, text: String(v) }) : h("span", { class: "mut", text: "·" })]); };
         var tr = h("tr", null, [
-          h("td", null, [h("button", { class: "ft", type: "button", "aria-expanded": open ? "true" : "false", title: f.desc, onclick: function () { S.expand["r-" + f.id] = !open; render(true); } }, [h("b", { text: f.title }), h("span", { text: (DASH[f.dash] || {}).name + " · " + f.area })])]),
+          h("td", null, [h("button", { class: "ft", type: "button", "aria-expanded": open ? "true" : "false", title: f.desc, onclick: function () { S.expand["r-" + f.id] = !open; render(true); } }, [h("b", null, [f.title, NWR.fids[f.id] ? h("span", { class: "chip new", style: "margin-left:6px", text: "New" }) : null]), h("span", { text: (DASH[f.dash] || {}).name + " · " + f.area })])]),
           h("td", { class: "n" }, [h("span", { class: "big", text: t.n ? t.avg.toFixed(1) : "–" }), h("span", { class: "mut sm", text: t.n ? "  from " + t.n : "" })]),
           num(t.keep, "keep"), num(t.improve, "improve"), num(t.combine, "combine"), num(t.cut, "cut"), h("td", { class: "n", text: t.notes ? String(t.notes) : "" }),
         ]);
@@ -839,7 +865,7 @@
     var head = h("div", { class: "bh" }, [h("h2", { text: "Layout board" }), viewSeg(true), bs, ws, seg, h("span", { class: "sp" }),
       !ro && mineHere ? h("button", { class: "btn sm", type: "button", onclick: function (e) { openMenu(e.currentTarget, function (m) { m.appendChild(h("div", { class: "mh", text: phone ? "Make the phone layout follow your desktop one again?" : "Put it back the way it is today?" })); m.appendChild(h("button", { type: "button", text: phone ? "Yes, match desktop" : "Yes, start over", onclick: function () { closeMenu(); delete S.data.boards[me() + "__" + vk(bid)]; save("boards/" + me() + "__" + vk(bid)); render(true); } })); m.appendChild(h("button", { type: "button", text: "Keep my arrangement", onclick: closeMenu })); }); } }, [phone ? "Match desktop" : "Start over"]) : null,
       h("button", { class: "btn sm pri", type: "button", onclick: function () { S.board.open = false; S.open = true; S.tab = "layout"; saveUi(); render(true); } }, ["Done"])]);
-    var help = h("div", { class: "bhelp", text: ro ? "You're looking at " + nameOf(S.board.whose) + "'s arrangement. Switch back to yours to make changes." : "Drag a card by its grip to move it. Each group can be a section, a tab or an accordion. Use a card's ⋯ to combine it with another, cut it or add a note. " + (phone && !mineHere ? "The phone layout follows your desktop one until you change something here. " : "") + (boardChanged(me(), bid) ? "Saved " + ago(b.t) + "." : "This is how it is today.") });
+    var help = h("div", { class: "bhelp", text: ro ? "You're looking at " + nameOf(S.board.whose) + "'s arrangement. Switch back to yours to make changes." : (narrow() ? "Tap a card's ⋯ to move it, or drag it by its grip. " : "Drag a card by its grip to move it, or use its ⋯. ") + "Each group can be a section, a tab or an accordion. Use a card's ⋯ to combine it with another, cut it or add a note. " + (phone && !mineHere ? "The phone layout follows your desktop one until you change something here. " : "") + (boardChanged(me(), bid) ? "Saved " + ago(b.t) + "." : "This is how it is today.") });
     var cols = h("div", { class: "cols" });
 
     function cardEl(cid, gid) {
@@ -851,6 +877,17 @@
       if (!ro) {
         el.appendChild(h("button", { class: "ib", type: "button", "aria-label": "Options for " + cardTitle(b, cid), onclick: function (e) {
           openMenu(e.currentTarget, function (m) {
+            if (gid !== "__cut") {
+              var here = b.groups.filter(function (x) { return x.id === gid; })[0], at = here ? here.cards.indexOf(cid) : -1;
+              var step = function (d) { return function () { closeMenu(); edit(function (mb) { var g = mb.groups.filter(function (x) { return x.id === gid; })[0]; if (!g) return; var i = g.cards.indexOf(cid), j = d === "top" ? 0 : i + d; if (i < 0 || j < 0 || j >= g.cards.length) return; g.cards.splice(i, 1); g.cards.splice(j, 0, cid); }); render(true); }; };
+              if (b.groups.length > 1) m.appendChild(h("button", { type: "button", text: "Move to another group…", onclick: function () { openMenu(el, function (m2) {
+                m2.appendChild(h("div", { class: "mh", text: "Move it to which group?" }));
+                b.groups.forEach(function (g) { if (g.id === gid) return; m2.appendChild(h("button", { type: "button", text: (g.name || "Group") + (g.kind && g.kind !== "section" ? " · " + (g.kind === "tab" ? "tab" : "accordion") : ""), onclick: function () { closeMenu(); edit(function (mb) { removeCard(mb, cid); var mg = mb.groups.filter(function (x) { return x.id === g.id; })[0]; if (mg) mg.cards.push(cid); }); render(true); } })); });
+              }); } }));
+              if (at > 0) m.appendChild(h("button", { type: "button", text: "Move up", onclick: step(-1) }));
+              if (here && at >= 0 && at < here.cards.length - 1) m.appendChild(h("button", { type: "button", text: "Move down", onclick: step(1) }));
+              if (at > 1) m.appendChild(h("button", { type: "button", text: "Move to the top", onclick: step("top") }));
+            }
             m.appendChild(h("button", { type: "button", text: "Combine with…", onclick: function (ev) { var anchor = el; openMenu(anchor, function (m2) { m2.appendChild(h("div", { class: "mh", text: "Fold which feature into this one?" })); var any = false; b.groups.forEach(function (g) { g.cards.forEach(function (oc) { if (oc === cid) return; any = true; m2.appendChild(h("button", { type: "button", text: cardTitle(b, oc), onclick: function () { closeMenu(); edit(function (mb) { removeCard(mb, oc); mb.merged[cid] = (mb.merged[cid] || []).concat([oc], mb.merged[oc] || []); delete mb.merged[oc]; }); render(true); } })); }); }); if (!any) m2.appendChild(h("div", { class: "mh", text: "Nothing else on this board" })); }); void ev; } }));
             m.appendChild(h("button", { type: "button", text: b.notes[cid] ? "Edit the note" : "Add a note", onclick: function () { closeMenu(); var anchor = el; openMenu(anchor, function (m2) { var ta = h("textarea", { value: b.notes[cid] || "", placeholder: "Why here, or what to change", style: "min-height:64px" }); m2.style.padding = "10px"; m2.style.width = "260px"; m2.appendChild(ta); m2.appendChild(h("div", { class: "row", style: "margin-top:8px" }, [h("span", { class: "sp" }), h("button", { class: "btn sm pri", type: "button", style: "width:auto", onclick: function () { var v = ta.value.trim().slice(0, 400); closeMenu(); edit(function (mb) { if (v) mb.notes[cid] = v; else delete mb.notes[cid]; }); render(true); } }, ["Save note"])])); setTimeout(function () { ta.focus(); }, 20); }); } }));
             if (gid === "__cut") m.appendChild(h("button", { type: "button", text: "Bring it back", onclick: function () { closeMenu(); edit(function (mb) { removeCard(mb, cid); (mb.groups[0] || (mb.groups[0] = { id: uid(), name: "Group", kind: "section", cards: [] })).cards.push(cid); }); render(true); } }));

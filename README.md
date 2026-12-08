@@ -18,6 +18,8 @@ The owner also gets:
 - **People**: add someone, get their passcode once, reset it or turn it off.
 - **Results**: everyone's grades and calls in one table, with a **decision column** only the owner sees
   and sets, and a CSV download.
+- **What is new**: a count of the comments, grades and layouts that came in since the owner last cleared it,
+  a filter that shows only those, and Mark all read.
 
 ## What is in here
 
