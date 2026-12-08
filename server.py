@@ -41,6 +41,12 @@ VERDICTS = {"keep", "improve", "combine", "cut"}
 DECISIONS = {"keep", "improve", "combine", "cut", "later"}
 KINDS = {"section", "tab", "accordion"}
 ID_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,79}$")
+PHONE = "--m"   # a feature or board id with this on the end is the phone version's own copy
+
+
+def base_id(x):
+    x = str(x)
+    return x[:-len(PHONE)] if x.endswith(PHONE) else x
 try:
     FEATURE_IDS = {f["id"] for f in json.loads((SITE / "review-data.js").read_text().split("=", 1)[1].rstrip().rstrip(";"))["features"]}
     BOARD_IDS = {b["id"] for b in json.loads((SITE / "review-data.js").read_text().split("=", 1)[1].rstrip().rstrip(";"))["boards"]}
@@ -212,7 +218,7 @@ LOGIN_HTML = (ROOT / "login.html").read_text()
 app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
 CSP = ("default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval' blob:; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; "
        "font-src 'self' data: https://fonts.gstatic.com; img-src 'self' data: blob:; media-src 'self' data: blob:; connect-src 'self'; worker-src 'self' blob:; "
-       "frame-ancestors 'none'; base-uri 'self'; form-action 'self'")
+       "frame-ancestors 'self'; base-uri 'self'; form-action 'self'")
 
 
 @app.middleware("http")
@@ -290,8 +296,8 @@ def clean_text(v, n):
 
 def clean_marks(body):
     out = {}
-    for fid, m in list((body.get("f") or {}).items())[:400]:
-        if not isinstance(m, dict) or not ID_RE.match(str(fid)) or (FEATURE_IDS and fid not in FEATURE_IDS):
+    for fid, m in list((body.get("f") or {}).items())[:800]:
+        if not isinstance(m, dict) or not ID_RE.match(str(fid)) or (FEATURE_IDS and base_id(fid) not in FEATURE_IDS):
             continue
         c = {"t": int(m.get("t") or 0)}
         if m.get("g") in (1, 2, 3, 4, 5):
@@ -388,7 +394,7 @@ async def add_feedback(request: Request):
     except (TypeError, ValueError):
         rx, py = 0.0, 0.0
     doc["list"].append({"id": secrets.token_hex(6), "fid": fid if ID_RE.match(fid) and (not FEATURE_IDS or fid in FEATURE_IDS) else "", "path": clean_text(b.get("path"), 200), "spot": bool(b.get("spot")),
-                        "label": clean_text(b.get("label"), 80), "tag": re.sub(r"[^a-z0-9]", "", clean_text(b.get("tag"), 12).lower()), "rx": rx, "py": py, "text": text, "t": now})
+                        "label": clean_text(b.get("label"), 80), "tag": re.sub(r"[^a-z0-9]", "", clean_text(b.get("tag"), 12).lower()), "rx": rx, "py": py, "view": "m" if b.get("view") == "m" else "d", "text": text, "t": now})
     doc["t"] = now
     store.put("pins", key, doc)
     return {"ok": True}
@@ -410,7 +416,7 @@ async def put_board(bid: str, request: Request):
     key, _ = who(request)
     if not key:
         return fail("Sign in again.", 401)
-    if not ID_RE.match(bid) or (BOARD_IDS and bid not in BOARD_IDS):
+    if not ID_RE.match(bid) or (BOARD_IDS and base_id(bid) not in BOARD_IDS):
         return fail("No such board.", 404)
     store.put("boards", f"{key}__{bid}", clean_board(await body_of(request)))
     return {"ok": True}
@@ -451,7 +457,7 @@ def owner_only(request):
 async def put_decision(fid: str, request: Request):
     if not owner_only(request):
         return fail("Only the owner makes the final call.", 403)
-    if not ID_RE.match(fid) or (FEATURE_IDS and fid not in FEATURE_IDS):
+    if not ID_RE.match(fid) or (FEATURE_IDS and base_id(fid) not in FEATURE_IDS):
         return fail("No such feature.", 404)
     b = await body_of(request)
     d, n = b.get("d") if b.get("d") in DECISIONS else "", clean_text(b.get("n"), 1000)

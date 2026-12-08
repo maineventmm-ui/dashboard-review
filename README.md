@@ -7,6 +7,9 @@ Each person signs in with their own passcode and:
 - uses the dashboards the way they normally would (sample data, nothing real),
 - grades each feature 1 to 5 and marks it Keep, Improve, Combine or Cut,
 - taps any feature, or anything on a screen, and writes how they feel about it. Once sent it leaves their screen and goes to the owner only,
+- reviews two versions, Desktop and Phone. On a phone the site shows the phone version. On a computer a switch
+  shows the phone version in a phone sized frame. Grades, calls, decisions and layouts are kept for each version.
+  The phone version starts as a copy of the desktop one and keeps its own once it is changed,
 - arranges each dashboard on a drag and drop board (sections, tabs, accordions, combine, cut, new ideas)
   and previews the result as a real menu.
 

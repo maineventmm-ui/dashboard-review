@@ -69,11 +69,11 @@ with sync_playwright() as pw:
     step("A comment on a spot is sent and leaves nothing on their screen", "Love this flyer" not in shadow and pr.locator(".mk").count() == 0)
     pr.screenshot(path=SHOTS + "/dr-phone.png")
     st = cr.request.get(BASE + "/_rv/state").json()
-    m = st["marks"].get("navi-test", {}).get("f", {}).get("organizer-dashboard", {})
-    step("The grade and call reach the site", m.get("g") == 2 and m.get("v") == "cut", m)
+    m = st["marks"].get("navi-test", {}).get("f", {})
+    step("A grade and call made on a phone are kept as the phone review", m.get("organizer-dashboard--m", {}).get("g") == 2 and m.get("organizer-dashboard--m", {}).get("v") == "cut" and "organizer-dashboard" not in m, m)
     step("A reviewer is not sent anyone's written feedback, the owner's decisions or the people list", "pins" not in st and "decisions" not in st and "people" not in st and st.get("sent") == 2, str(st.get("sent")))
     fb = co.request.get(BASE + "/_rv/state").json()["pins"].get("navi-test", {}).get("list", [])
-    step("The owner gets both: the feature feedback and the spot comment", len(fb) == 2 and fb[0]["fid"] == "organizer-dashboard" and not fb[0]["spot"] and fb[1]["spot"] and bool(fb[1]["label"]), str(fb)[:200])
+    step("The owner gets both: the feature feedback and the spot comment", len(fb) == 2 and fb[0]["fid"] == "organizer-dashboard" and not fb[0]["spot"] and fb[1]["spot"] and bool(fb[1]["label"]) and fb[0]["view"] == "m", str(fb)[:200])
     r = cr.request.delete(BASE + "/_rv/feedback/navi-test/" + fb[0]["id"]); step("A reviewer can't clear feedback", r.status == 403)
 
     # owner sees it, decides
@@ -93,7 +93,32 @@ with sync_playwright() as pw:
         po.get_by_role("button", name="Download CSV").click()
     csv = open(dl.value.path(), encoding="utf-8-sig").read()
     step("The CSV has the feature, the reviewer's take and the decision", "Dashboard (Box Office home)" in csv and "Too busy on my phone." in csv and "Improve" in csv and "Navi Test" in csv)
-    po.get_by_role("button", name="Done").click(); po.wait_for_timeout(300)
+
+    # the phone version is its own review, seen from the owner's computer
+    row = "document.querySelector('#me-review').shadowRoot.querySelector('.rt tbody tr').innerText"
+    step("Desktop results don't count a grade given on a phone", "2.0" not in po.evaluate(row), po.evaluate(row)[:80])
+    po.get_by_role("group", name="Which version").get_by_role("button", name="Phone").click(); po.wait_for_timeout(400)
+    step("Phone results show it", "2.0" in po.evaluate(row), po.evaluate(row)[:80])
+    sel = po.get_by_label("Your decision on Dashboard (Box Office home)")
+    step("The phone decision starts as the desktop one", sel.input_value() == "improve")
+    sel.select_option("cut"); po.wait_for_timeout(1200)
+    dd = co.request.get(BASE + "/_rv/state").json()["decisions"]
+    step("Changing it for the phone leaves the desktop decision alone", dd.get("organizer-dashboard--m", {}).get("d") == "cut" and dd.get("organizer-dashboard", {}).get("d") == "improve", str(dd)[:200])
+    po.get_by_role("button", name="Done").click(); po.wait_for_timeout(7000)
+    FR = "document.querySelector('#me-review').shadowRoot.querySelector('iframe.pf')"
+    w = po.evaluate("(() => { const f = " + FR + "; return f ? [f.contentWindow.innerWidth, f.contentWindow.__tkzPath || '', getComputedStyle(document.getElementById('root')).display] : null })()")
+    step("On a computer the phone version opens in a phone sized frame", bool(w) and w[0] == 390 and w[1].startswith("/dashboard") and w[2] == "none", str(w))
+    po.screenshot(path=SHOTS + "/dr-phoneframe.png")
+    po.get_by_role("tab", name="This screen").click(); po.wait_for_timeout(300)
+    po.get_by_role("button", name="Tap something to comment").click(); po.wait_for_timeout(300)
+    box = po.evaluate("(() => { const r = " + FR + ".getBoundingClientRect(); return [r.left, r.top] })()")
+    po.mouse.click(box[0] + 190, box[1] + 175); po.wait_for_timeout(400)
+    po.get_by_label("Your comment").fill("Phone header is tight."); po.get_by_role("button", name="Send", exact=True).click(); po.wait_for_timeout(2500)
+    fbo = co.request.get(BASE + "/_rv/state").json()["pins"].get("owner", {}).get("list", [])
+    step("A comment made inside the phone frame is kept as a phone comment on that spot", len(fbo) == 1 and fbo[0]["view"] == "m" and fbo[0]["spot"] and bool(fbo[0]["label"]), str(fbo)[:200])
+    po.screenshot(path=SHOTS + "/dr-phoneframe2.png")
+    po.get_by_role("group", name="Which version").get_by_role("button", name="Desktop").click(); po.wait_for_timeout(1500)
+    step("Back on Desktop the frame is gone and the dashboards are back", po.evaluate("!" + FR + " && getComputedStyle(document.getElementById('root')).display !== 'none'"))
 
     # layout board and preview
     po.get_by_role("tab", name="Layout").click(); po.get_by_role("button", name="Organizer: tools menu").click(); po.wait_for_timeout(600)
@@ -109,6 +134,17 @@ with sync_playwright() as pw:
     step("Preview shows it as a menu: tab bar, sections, the folded group, the idea", "Main" in pv and "Fans and smart tools" in pv and "One tap reorder" in pv and "New idea" in pv and "Planning" in pv, pv[:200])
     po.get_by_role("tab", name="Fans and smart tools").click(); po.wait_for_timeout(300)
     step("The tab opens its own page", "Morning recap" in po.evaluate("document.querySelector('#me-review').shadowRoot.querySelector('.pv').innerText"))
+
+    # the phone layout follows the desktop one until it is changed
+    po.get_by_role("group", name="Which version").get_by_role("button", name="Phone").click(); po.wait_for_timeout(400)
+    pv = po.evaluate("document.querySelector('#me-review').shadowRoot.querySelector('.pv').innerText")
+    step("The phone layout starts as the desktop arrangement", "One tap reorder" in pv and "PHONE" in pv.upper(), pv[:120])
+    po.get_by_role("button", name="Arrange", exact=True).click(); po.wait_for_timeout(300)
+    po.locator(".col").nth(1).get_by_label("Show this group as").select_option("accordion"); po.wait_for_timeout(1500)
+    bs = co.request.get(BASE + "/_rv/state").json()["boards"]
+    kinds = lambda k: [g["kind"] for g in bs.get(k, {}).get("groups", [])][1:3]
+    step("Changing the phone layout keeps the desktop one as it was", kinds("owner__organizer-menu--m") == ["accordion", "accordion"] and kinds("owner__organizer-menu") == ["tab", "accordion"], str([kinds("owner__organizer-menu--m"), kinds("owner__organizer-menu")]))
+    po.screenshot(path=SHOTS + "/dr-phoneboard.png")
 
     # the reviewer sees the owner's layout, not the owner's decisions
     pr.reload(); pr.wait_for_timeout(5000)

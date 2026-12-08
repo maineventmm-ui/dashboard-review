@@ -1,9 +1,15 @@
 /* Dashboard Review: the team review layer.
    Sits on top of the clickable dashboards. Each person grades features, comments on a feature or on a spot of
    the screen, and arranges each dashboard's features on a board with a preview. The owner sees the results and
-   makes the final call per feature. Everything saves to the site; this device keeps a safety copy. */
+   makes the final call per feature. Everything saves to the site; this device keeps a safety copy.
+   There are two versions of every dashboard, Desktop and Phone. Grades, calls, decisions and layouts are kept for
+   each. The phone version starts as a copy of the desktop one and keeps its own once somebody changes it. */
 (function () {
   "use strict";
+  var EMBED = false;
+  try { EMBED = window.parent !== window && !!window.parent.__RV_HOST; } catch (e) { /* somebody else's frame */ }
+  if (EMBED) return;          // inside the phone frame the dashboards run alone; the panel outside drives them
+  window.__RV_HOST = true;
   var DATA = window.__REVIEW_DATA || { features: [], boards: [], dash: [] };
   var F = DATA.features, FB = {}, DASH = {}, BOARD = {};
   F.forEach(function (f) { FB[f.id] = f; f._rx = f.rx ? new RegExp(f.rx) : null; });
@@ -47,10 +53,18 @@
     board: { open: !!ui.board, id: ui.boardId || "organizer-menu", whose: "", preview: !!ui.preview, ptab: 0, acc: {} },
     results: { open: !!ui.results, dash: "all", show: "", q: "", sort: "low" },
     pick: false, compose: null, expand: {}, signin: false, newCode: null,
+    view: ui.view === "m" ? "m" : "d",
   };
+  // Which version is being reviewed. A phone always reviews the phone version of the live dashboards;
+  // the results and the layout board can show either one anywhere.
+  var VS = "--m", VNAMES = { d: "Desktop", m: "Phone" };
+  function narrow() { return window.innerWidth < 720; }
+  if (narrow()) S.view = "m";
+  function view() { return narrow() && !(S.results.open || S.board.open) ? "m" : S.view; }
+  function vk(id, v) { return (v || view()) === "m" ? id + VS : id; }
   var cache = lsGet("me-review-data");
   if (cache && cache.marks) { S.data.marks = cache.marks || {}; S.data.boards = cache.boards || {}; S.data.reviewers = cache.reviewers || {}; }
-  function saveUi() { ssSet("me-review-ui", { open: S.open, tab: S.tab, fdash: S.fdash, board: S.board.open, boardId: S.board.id, preview: S.board.preview, results: S.results.open }); }
+  function saveUi() { ssSet("me-review-ui", { open: S.open, tab: S.tab, fdash: S.fdash, board: S.board.open, boardId: S.board.id, preview: S.board.preview, results: S.results.open, view: S.view }); }
   function me() { return S.who ? S.who.key : ""; }
 
   // ---------- saving: the site keeps everyone's work, this device keeps a safety copy ----------
@@ -125,17 +139,18 @@
 
   // ---------- reading and changing the review ----------
   function myMarks() { var k = me(); if (!S.data.marks[k]) S.data.marks[k] = { t: 0, f: {} }; return S.data.marks[k]; }
-  function mark(fid, key) { var k = key || me(); var m = S.data.marks[k]; return (m && m.f && m.f[fid]) || {}; }
+  function mark(fid, key, v) { var m = S.data.marks[key || me()], f = (m && m.f) || {}; return ((v || view()) === "m" && f[fid + VS]) || f[fid] || {}; }
+  function ownPhone(fid) { var m = S.data.marks[me()]; return !!(m && m.f && m.f[fid + VS]); }
   function setMark(fid, patch, soon) {
     if (!me()) return;
-    var d = myMarks(), cur = d.f[fid] || {}, k;
+    var d = myMarks(), id = vk(fid), cur = d.f[id] || (id !== fid && d.f[fid] ? clone(d.f[fid]) : {}), k;   // the phone starts from the desktop review
     for (k in patch) { if (patch[k] == null || patch[k] === "") delete cur[k]; else cur[k] = patch[k]; }
     cur.t = Date.now();
-    if (!cur.g && !cur.v && !cur.n) delete d.f[fid]; else d.f[fid] = cur;
+    if (!cur.g && !cur.v) delete d.f[id]; else d.f[id] = cur;
     d.t = Date.now();
     (soon ? saveSoon : save)("marks/" + me());
   }
-  function reviewed(key) { var m = S.data.marks[key]; return m && m.f ? Object.keys(m.f).filter(function (id) { return FB[id] && (m.f[id].g || m.f[id].v); }).length : 0; }
+  function reviewed(key) { return F.filter(function (f) { var m = mark(f.id, key); return m.g || m.v; }).length; }
   function others(fid) {
     return Object.keys(S.data.marks).filter(function (k) { return k !== me(); }).map(function (k) { var m = mark(fid, k); return (m.g || m.v) ? { key: k, name: nameOf(k), m: m } : null; }).filter(Boolean);
   }
@@ -155,8 +170,9 @@
     return out.sort(function (a, b) { return (b.p.t || 0) - (a.p.t || 0); });
   }
   function feedbackFor(fid) { return allFeedback().filter(function (x) { return x.p.fid === fid; }); }
-  function pinsFor(path) { return allFeedback().filter(function (x) { return x.p.spot && x.p.path === path; }).reverse(); }
+  function pinsFor(path) { return allFeedback().filter(function (x) { return x.p.spot && x.p.path === path && (x.p.view || "d") === view(); }).reverse(); }
   function sendFeedback(item, done) {
+    item.view = view();
     call("POST", "/feedback", item).then(function () { S.sent = (S.sent || 0) + 1; toast("Sent to " + ownerName() + ". Thanks."); if (S.who.owner) refresh(); if (done) done(true); },
       function (e) { if (e.code !== "signedout") toast(e.code === "network" ? "Couldn't send. Check your connection and try again." : (e.message || "Couldn't send. Try again.")); if (done) done(false); });
   }
@@ -164,7 +180,7 @@
   function feedbackRow(x, showWhere) {
     var f = FB[x.p.fid];
     return h("div", { class: "pin", "data-pin": x.p.id }, [h("div", { class: "x" }, [
-      h("div", { class: "row" }, [h("b", { text: nameOf(x.key) }), h("span", { class: "mut sm", text: ago(x.p.t) }), h("span", { class: "sp" }), h("button", { class: "ib", type: "button", title: "Clear this once you've read it", "aria-label": "Clear this comment", onclick: function () { dropFeedback(x); } }, ["×"])]),
+      h("div", { class: "row" }, [h("b", { text: nameOf(x.key) }), h("span", { class: "chip", text: VNAMES[x.p.view === "m" ? "m" : "d"] }), h("span", { class: "mut sm", text: ago(x.p.t) }), h("span", { class: "sp" }), h("button", { class: "ib", type: "button", title: "Clear this once you've read it", "aria-label": "Clear this comment", onclick: function () { dropFeedback(x); } }, ["×"])]),
       showWhere || x.p.spot ? h("div", { class: "on", text: (showWhere && f ? f.title : "") + (showWhere && f && x.p.spot ? " · " : "") + (x.p.spot ? "On: " + (x.p.label || "a spot on the screen") : "") }) : null,
       h("p", { text: x.p.text }),
       showWhere && f ? h("button", { class: "btn sm", type: "button", style: "margin-top:6px", onclick: function () { S.results.open = false; S.open = true; S.tab = "page"; saveUi(); goTo(f.open, f.dash); render(true); } }, ["Open it"]) : null,
@@ -176,10 +192,10 @@
   function goTo(path, dashId) {
     var d = DASH[dashId] || DASH.organizer, role = d.role;
     if (/^\/promoter/.test(path)) role = "promoter";
-    var cur = window.__tkzRole ? window.__tkzRole() : role;
+    var w = AW(), cur = w.__tkzRole ? w.__tkzRole() : role;
     saveUi();
-    if (cur !== role && window.__tkzSwitch) window.__tkzSwitch(role, path);
-    else if (window.__tkzNavigate) { window.__tkzNavigate(path); window.scrollTo(0, 0); }
+    if (cur !== role && w.__tkzSwitch) w.__tkzSwitch(role, path);
+    else if (w.__tkzNavigate) { w.__tkzNavigate(path); w.scrollTo(0, 0); }
   }
 
   // ---------- boards ----------
@@ -187,13 +203,16 @@
     var b = BOARD[bid];
     return { t: 0, groups: b.groups.map(function (g, i) { return { id: "g" + i, name: g.name, kind: g.kind || "section", cards: g.cards.slice() }; }), cut: [], merged: {}, ideas: {}, notes: {} };
   }
-  function getBoard(key, bid) { var d = S.data.boards[key + "__" + bid]; return d && d.groups ? d : null; }
+  function bparts(k) { var p = k.split("__"), b = p[1] || "", m = b.slice(-VS.length) === VS; return { who: p[0], bid: m ? b.slice(0, -VS.length) : b, v: m ? "m" : "d" }; }
+  function rawBoard(key, bid, v) { var d = S.data.boards[key + "__" + vk(bid, v)]; return d && d.groups ? d : null; }
+  function getBoard(key, bid) { return rawBoard(key, bid) || (view() === "m" ? rawBoard(key, bid, "d") : null); }   // the phone follows the desktop layout until it has its own
   function myBoard(bid, create) {
-    var k = me() + "__" + bid;
-    if (!getBoard(me(), bid)) { if (!create) return defaultBoard(bid); S.data.boards[k] = defaultBoard(bid); }
+    var k = me() + "__" + vk(bid);
+    if (!rawBoard(me(), bid)) { var base = getBoard(me(), bid); if (!create) return base || defaultBoard(bid); S.data.boards[k] = base ? clone(base) : defaultBoard(bid); }
     return S.data.boards[k];
   }
-  function touchBoard(bid, soon) { var b = myBoard(bid, true); b.t = Date.now(); (soon ? saveSoon : save)("boards/" + me() + "__" + bid); }
+  function touchBoard(bid, soon) { var b = myBoard(bid, true); b.t = Date.now(); (soon ? saveSoon : save)("boards/" + me() + "__" + vk(bid)); }
+  function arrangers(bid) { var seen = {}; Object.keys(S.data.boards).forEach(function (k) { var p = bparts(k); if (p.bid === bid && getBoard(p.who, bid)) seen[p.who] = 1; }); return Object.keys(seen); }
   function cardTitle(b, cid) { if (FB[cid]) return FB[cid].title; return (b.ideas && b.ideas[cid] && b.ideas[cid].title) || "Idea"; }
   function boardChanged(key, bid) { return !!getBoard(key, bid); }
 
@@ -272,13 +291,53 @@
     ".rt{border-collapse:collapse;width:100%;min-width:940px}.rt th{position:sticky;top:0;z-index:1;background:var(--bg);text-align:left;font-size:10.5px;letter-spacing:.07em;text-transform:uppercase;color:var(--mut);padding:12px 8px 10px;border-bottom:1px solid var(--line);white-space:nowrap}.rt td{padding:10px 8px;border-bottom:1px solid var(--line);vertical-align:top}.rt .n{text-align:right;font-variant-numeric:tabular-nums}.rt .ft{all:unset;cursor:pointer;display:block}.rt .ft b{display:block;font-weight:600}.rt .ft span{display:block;color:var(--mut);font-size:11.5px}.rt tr.x td{background:var(--bg2);padding:4px 12px 12px}.rt .big{font-weight:800;font-size:15px}",
     ".dec{display:flex;flex-direction:column;gap:6px;min-width:170px}.dec select{padding:7px 26px 7px 9px;font-weight:700}.dec select[data-d=keep]{border-color:var(--ok);color:#A7F3D0}.dec select[data-d=improve]{border-color:var(--imp);color:#BFDBFE}.dec select[data-d=combine]{border-color:var(--com);color:#E3D4FF}.dec select[data-d=cut]{border-color:var(--cut);color:#FECDD3}.dec select[data-d=later]{border-color:var(--gold);color:#FDE68A}.dec input{padding:7px 9px;font-size:12.5px}",
     ".code{font:800 26px/1.2 ui-monospace,SFMono-Regular,Menlo,monospace;letter-spacing:.12em;margin:8px 0;user-select:all;-webkit-user-select:all}.warn{border-color:rgba(251,191,36,.5);background:rgba(251,191,36,.07)}",
+    ".vbar{display:flex;align-items:center;gap:10px;padding:8px 14px;border-bottom:1px solid var(--line)}.vbar .mut{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.seg.vs button{padding:5px 11px}.lnk{all:unset;cursor:pointer;color:var(--acc);text-decoration:underline}.pvin.ph{max-width:390px}",
+    ".pfw{position:fixed;inset:0;pointer-events:auto;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;background:#07080B;padding:14px}.pfw.dock{right:408px}.pfb{box-sizing:content-box;width:390px;max-width:calc(100% - 20px);height:min(844px,calc(100vh - 84px));border:10px solid #1B1F2A;border-radius:40px;overflow:hidden;background:#0A0B0E;box-shadow:0 30px 80px rgba(0,0,0,.6)}.pf{display:block;width:100%;height:100%;border:0;background:#0A0B0E}.pfn{margin:0;color:var(--mut);font-size:12px}",
     ".toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);pointer-events:none;background:var(--ink);color:var(--bg);font-weight:700;padding:9px 14px;border-radius:999px;box-shadow:0 10px 30px rgba(0,0,0,.5)}",
   ].join("");
   root.appendChild(h("style", { text: CSS }));
   var W = h("div", { class: "w" });
   root.appendChild(W);
-  var layer = { launch: h("div"), marks: h("div"), drawer: h("div"), over: h("div"), toast: h("div") };
-  [layer.marks, layer.launch, layer.drawer, layer.over, layer.toast].forEach(function (n) { W.appendChild(n); });
+  var layer = { phone: h("div"), launch: h("div"), marks: h("div"), drawer: h("div"), over: h("div"), toast: h("div") };
+  [layer.phone, layer.marks, layer.launch, layer.drawer, layer.over, layer.toast].forEach(function (n) { W.appendChild(n); });
+
+  // ---------- the phone version on a computer: the same dashboards in a phone sized frame ----------
+  var frame = null, frameReady = false;
+  function framed() { return !!S.who && view() === "m" && !narrow(); }
+  function AW() { try { if (frame && frameReady && frame.contentWindow && frame.contentWindow.document) return frame.contentWindow; } catch (e) { /* still loading */ } return window; }
+  function AD() { return AW().document; }
+  function off() { if (AW() === window) return { x: 0, y: 0, r: window.innerWidth, b: window.innerHeight }; var rc = frame.getBoundingClientRect(); return { x: rc.left, y: rc.top, r: rc.right, b: rc.bottom }; }
+  function setPath(p) { if (!p || p === S.path) return; S.path = p; if (!S.pick && !S.compose) render(); }
+  function syncFrame() {
+    var want = framed();
+    document.documentElement.classList.toggle("me-rv-phone", want);
+    if (want && !frame) {
+      try { if (S.path) sessionStorage.setItem("tkz_preview_next", S.path); } catch (e) { /* opens on the home screen instead */ }
+      frame = h("iframe", { class: "pf", title: "The phone version of the dashboards", src: location.pathname });
+      frame.addEventListener("load", function () {
+        frameReady = true;
+        try { var fw = frame.contentWindow; fw.addEventListener("tkz-route", function (e) { setPath(e.detail || ""); }); fw.addEventListener("scroll", schedMarks, true); setPath(fw.__tkzPath || ""); } catch (e) { /* the timer below picks the screen up */ }
+        render();
+      });
+      layer.phone.textContent = "";
+      layer.phone.appendChild(h("div", { class: "pfw" }, [h("div", { class: "pfb" }, [frame]), h("p", { class: "pfn", text: "Phone version. Use it like a phone: scroll and tap inside the frame." })]));
+    } else if (!want && frame) {
+      var role = "", path = S.path;
+      try { role = frame.contentWindow.__tkzRole(); } catch (e) { /* stay where the desktop copy is */ }
+      layer.phone.textContent = ""; frame = null; frameReady = false;
+      var mine = window.__tkzRole ? window.__tkzRole() : role;
+      if (role && role !== mine && window.__tkzSwitch) { saveUi(); window.__tkzSwitch(role, path); }
+      else if (window.__tkzNavigate && path) window.__tkzNavigate(path);
+    }
+    if (frame && layer.phone.firstChild) layer.phone.firstChild.classList.toggle("dock", S.open && !S.board.open && !S.results.open && !S.signin && window.innerWidth >= 860);
+  }
+  setInterval(function () { if (!frame || !frameReady) return; try { setPath(frame.contentWindow.__tkzPath || ""); } catch (e) { /* mid reload */ } }, 600);
+  function viewSeg(always) {
+    if (narrow() && !always) return h("span", { class: "chip", text: "Phone version" });
+    return h("div", { class: "seg vs", role: "group", "aria-label": "Which version" }, [["d", "Desktop"], ["m", "Phone"]].map(function (o) {
+      return h("button", { type: "button", "aria-pressed": view() === o[0] ? "true" : "false", text: o[1], onclick: function () { if (view() === o[0]) return; S.view = o[0]; S.board.ptab = 0; saveUi(); render(true); } });
+    }));
+  }
 
   function toast(msg) { layer.toast.textContent = ""; var t = h("div", { class: "toast", role: "status", text: msg }); layer.toast.appendChild(t); setTimeout(function () { if (t.parentNode) t.parentNode.removeChild(t); }, 1900); }
   function copyText(text, msg) {
@@ -290,10 +349,13 @@
   // ---------- pieces ----------
   var pending = false;
   function typing() { var a = root.activeElement; return !!a && (a.tagName === "TEXTAREA" || (a.tagName === "INPUT" && a.type === "text")); }
+  var rendering = false, lastView = "";
   function render(force) {
     if (!force && typing()) { pending = true; return; }
     pending = false;
-    renderLaunch(); renderDrawer(); renderOver(); placeMarks();
+    if (rendering) return;
+    rendering = true; lastView = view() + (framed() ? "f" : "");
+    try { syncFrame(); renderLaunch(); renderDrawer(); renderOver(); placeMarks(); } finally { rendering = false; }
   }
   root.addEventListener("focusout", function () { setTimeout(function () { if (pending && !typing()) render(); }, 0); });
 
@@ -320,6 +382,11 @@
       var sel = h("select", { "aria-label": "Combine with", style: "margin-top:8px", onchange: function () { setMark(f.id, { w: sel.value || null }); } }, [h("option", { value: "", text: "Combine with which feature?" })]);
       F.filter(function (x) { return x.dash === f.dash && x.id !== f.id; }).forEach(function (x) { var o = h("option", { value: x.id, text: x.title }); if (m.w === x.id) o.selected = true; sel.appendChild(o); });
       box.appendChild(sel);
+    }
+    if (view() === "m") {
+      var base = mark(f.id, null, "d");
+      if (ownPhone(f.id)) box.appendChild(h("p", { class: "mut sm", style: "margin-top:8px" }, ["This is your phone review. ", (base.g || base.v) ? h("button", { class: "lnk", type: "button", onclick: function () { var d = myMarks(); delete d.f[f.id + VS]; d.t = Date.now(); save("marks/" + me()); render(true); } }, ["Use my desktop review"]) : null]));
+      else if (base.g || base.v) box.appendChild(h("p", { class: "mut sm", style: "margin-top:8px", text: "Same as your desktop review. Change it here and the phone keeps its own." }));
     }
     box.appendChild(h("span", { class: "lab", text: compact ? "Say something about it" : "How do you feel about this feature?" }));
     var ta = h("textarea", { placeholder: "Write whatever you think. It goes to " + ownerName() + " and clears from your screen.", "aria-label": "Your feedback on " + f.title, maxlength: "1500" });
@@ -416,7 +483,7 @@
       if (!g[1].length) return;
       var c = h("div", { class: "card" }, [h("h4", { text: g[0] })]);
       g[1].forEach(function (b) {
-        var who = Object.keys(S.data.boards).filter(function (k) { return k.split("__")[1] === b.id; }).map(function (k) { return nameOf(k.split("__")[0]); });
+        var who = arrangers(b.id).map(nameOf);
         c.appendChild(h("div", { class: "sec" }, [h("button", { type: "button", onclick: function () { S.board.open = true; S.board.id = b.id; S.board.whose = ""; S.board.ptab = 0; S.open = false; saveUi(); render(true); } }, [h("b", { text: b.name }), who.length ? h("span", { class: "chip", text: who.length + " arranged" }) : null, h("span", { class: "mut", text: "Open" })])]));
       });
       out.push(c);
@@ -476,14 +543,14 @@
 
   // On a wide screen the dashboards move over so the panel sits beside them instead of on top of them.
   var dockCss = document.createElement("style");
-  dockCss.textContent = "html.me-rv-dock #root{position:fixed;left:0;top:0;bottom:0;width:calc(100vw - 408px);overflow:auto;transform:translateZ(0)}";
+  dockCss.textContent = "html.me-rv-phone #root{display:none}html.me-rv-dock #root{position:fixed;left:0;top:0;bottom:0;width:calc(100vw - 408px);overflow:auto;transform:translateZ(0)}";
   function dock() {
-    var on = S.open && !S.board.open && !S.results.open && !S.signin && !!S.who && window.innerWidth >= 1180;
+    var on = S.open && !S.board.open && !S.results.open && !S.signin && !!S.who && window.innerWidth >= 1180 && !frame;
     if (!dockCss.parentNode) document.head.appendChild(dockCss);
     var was = document.documentElement.classList.contains("me-rv-dock");
     if (on !== was) { document.documentElement.classList.toggle("me-rv-dock", on); try { window.dispatchEvent(new Event("resize")); } catch (e) { /* old browsers */ } }
   }
-  window.addEventListener("resize", function () { dock(); });
+  window.addEventListener("resize", function () { if (rendering) return; if (view() + (framed() ? "f" : "") !== lastView) render(); else { syncFrame(); dock(); } });
   function renderDrawer() {
     layer.drawer.textContent = "";
     dock();
@@ -497,6 +564,7 @@
       h("button", { class: "ib", type: "button", "aria-label": "Close the review panel", onclick: function () { S.open = false; saveUi(); render(true); } }, ["×"]),
     ]));
     if (S.note) d.appendChild(h("p", { class: "note", text: S.note }));
+    d.appendChild(h("div", { class: "vbar" }, [viewSeg(), h("span", { class: "mut sm", text: view() === "m" ? "Starts as a copy of desktop" : "Reviewing the desktop version" })]));
     var tabs = h("div", { class: "tabs", role: "tablist" });
     [["page", "This screen"], ["features", "Features"], ["layout", "Layout"], ["team", "Team"]].concat(S.who.owner ? [["people", "People"]] : []).forEach(function (t) { tabs.appendChild(h("button", { type: "button", role: "tab", "aria-selected": S.tab === t[0] ? "true" : "false", text: t[1], onclick: function () { S.tab = t[0]; saveUi(); render(true); } })); });
     d.appendChild(tabs);
@@ -582,8 +650,9 @@
   // ---------- results table, with the owner's decision column ----------
   var DECIDE = [["", "No call yet"], ["keep", "Keep"], ["improve", "Improve"], ["combine", "Combine"], ["cut", "Cut"], ["later", "Later"]], DNAME = { keep: "Keep", improve: "Improve", combine: "Combine", cut: "Cut", later: "Later" };
   var decTimers = {};
-  function setDecision(fid, patch, soon) {
-    var cur = S.data.decisions[fid] || { d: "", n: "" }, k;
+  function dec(fid) { var D = S.data.decisions; return (view() === "m" && D[fid + VS]) || D[fid] || null; }
+  function setDecision(fid0, patch, soon) {
+    var fid = vk(fid0), cur = S.data.decisions[fid] || clone(dec(fid0) || { d: "", n: "" }), k;   // the phone call starts from the desktop one
     for (k in patch) cur[k] = patch[k];
     if (!cur.d && !String(cur.n || "").trim()) delete S.data.decisions[fid]; else S.data.decisions[fid] = cur;
     clearTimeout(decTimers[fid]);
@@ -591,7 +660,7 @@
   }
   function resultRows() {
     var R = S.results, ql = R.q.trim().toLowerCase(), owner = S.who.owner;
-    var rows = F.map(function (f) { return { f: f, t: tally(f.id), d: S.data.decisions[f.id] || null }; }).filter(function (r) {
+    var rows = F.map(function (f) { return { f: f, t: tally(f.id), d: dec(f.id) }; }).filter(function (r) {
       var touched = r.t.n || r.t.keep || r.t.improve || r.t.combine || r.t.cut || r.t.notes;
       if (R.dash !== "all" && r.f.dash !== R.dash) return false;
       if (ql && (r.f.title + " " + r.f.area).toLowerCase().indexOf(ql) < 0) return false;
@@ -606,16 +675,16 @@
   }
   function csvCell(v) { v = String(v == null ? "" : v); if (/^[=+\-@]/.test(v)) v = "'" + v; return '"' + v.replace(/"/g, '""') + '"'; }
   function downloadCsv() {
-    var keys = Object.keys(S.data.marks).concat(Object.keys(S.data.pins).filter(function (k) { return !S.data.marks[k]; })), head = ["Feature", "Dashboard", "Area", "Page", "Average grade", "Grades", "Keep", "Improve", "Combine", "Cut"].concat(S.who.owner ? ["Decision", "Decision note"] : [], keys.map(nameOf));
+    var keys = Object.keys(S.data.marks).concat(Object.keys(S.data.pins).filter(function (k) { return !S.data.marks[k]; })), head = ["Version", "Feature", "Dashboard", "Area", "Page", "Average grade", "Grades", "Keep", "Improve", "Combine", "Cut"].concat(S.who.owner ? ["Decision", "Decision note"] : [], keys.map(nameOf));
     var lines = [head.map(csvCell).join(",")];
     F.forEach(function (f) {
-      var t = tally(f.id), d = S.data.decisions[f.id] || {};
-      var row = [f.title, (DASH[f.dash] || {}).name, f.area, f.page, t.n ? t.avg.toFixed(1) : "", t.n, t.keep, t.improve, t.combine, t.cut].concat(S.who.owner ? [DNAME[d.d] || "", d.n || ""] : [], keys.map(function (k) { var m = mark(f.id, k); return [m.g ? m.g + " of 5" : "", m.v ? VNAME[m.v] + (m.v === "combine" && FB[m.w] ? " with " + FB[m.w].title : "") : "", feedbackFor(f.id).filter(function (x) { return x.key === k; }).map(function (x) { return x.p.text; }).join(" | ")].filter(Boolean).join(" · "); }));
+      var t = tally(f.id), d = dec(f.id) || {};
+      var row = [VNAMES[view()], f.title, (DASH[f.dash] || {}).name, f.area, f.page, t.n ? t.avg.toFixed(1) : "", t.n, t.keep, t.improve, t.combine, t.cut].concat(S.who.owner ? [DNAME[d.d] || "", d.n || ""] : [], keys.map(function (k) { var m = mark(f.id, k); return [m.g ? m.g + " of 5" : "", m.v ? VNAME[m.v] + (m.v === "combine" && FB[m.w] ? " with " + FB[m.w].title : "") : "", feedbackFor(f.id).filter(function (x) { return x.key === k; }).map(function (x) { return x.p.text; }).join(" | ")].filter(Boolean).join(" · "); }));
       lines.push(row.map(csvCell).join(","));
     });
     try {
       var url = URL.createObjectURL(new Blob(["\ufeff" + lines.join("\r\n")], { type: "text/csv" })), a = document.createElement("a");
-      a.href = url; a.download = "dashboard-review-results.csv"; document.body.appendChild(a); a.click(); a.remove(); setTimeout(function () { URL.revokeObjectURL(url); }, 4000);
+      a.href = url; a.download = "dashboard-review-results-" + VNAMES[view()].toLowerCase() + ".csv"; document.body.appendChild(a); a.click(); a.remove(); setTimeout(function () { URL.revokeObjectURL(url); }, 4000);
     } catch (e) { copyText(lines.join("\n"), "Couldn't download here, so the table is copied instead"); }
   }
   function resultsView() {
@@ -627,8 +696,8 @@
     var so = h("select", { "aria-label": "Sort", onchange: function () { R.sort = so.value; render(true); } });
     [["low", "Lowest grade first"], ["high", "Highest grade first"], ["cut", "Most cut or combine calls"], ["notes", "Most notes"], ["list", "In list order"]].forEach(function (o) { var op = h("option", { value: o[0], text: o[1] }); if (R.sort === o[0]) op.selected = true; so.appendChild(op); });
     var q = h("input", { type: "text", placeholder: "Search", "aria-label": "Search features", value: R.q, oninput: function () { R.q = q.value; drawBody(); } });
-    var decided = Object.keys(S.data.decisions).filter(function (k) { return S.data.decisions[k].d; }).length;
-    var head = h("div", { class: "bh" }, [h("h2", { text: "Results" }), ds, sh, so, q, h("span", { class: "sp" }), owner ? h("span", { class: "mut sm", text: decided + " of " + F.length + " decided" }) : null, h("button", { class: "btn sm", type: "button", onclick: downloadCsv }, ["Download CSV"]), h("button", { class: "btn sm pri", type: "button", onclick: function () { R.open = false; S.open = true; S.tab = "team"; saveUi(); render(true); } }, ["Done"])]);
+    var decided = F.filter(function (f) { var d = dec(f.id); return d && d.d; }).length;
+    var head = h("div", { class: "bh" }, [h("h2", { text: "Results" }), viewSeg(true), ds, sh, so, q, h("span", { class: "sp" }), owner ? h("span", { class: "mut sm", text: decided + " of " + F.length + " decided" }) : null, h("button", { class: "btn sm", type: "button", onclick: downloadCsv }, ["Download CSV"]), h("button", { class: "btn sm pri", type: "button", onclick: function () { R.open = false; S.open = true; S.tab = "team"; saveUi(); render(true); } }, ["Done"])]);
     var cols = ["Feature", "Grade", "Keep", "Improve", "Combine", "Cut", "Comments"].concat(owner ? ["Your decision"] : []);
     var tb = h("tbody"), table = h("table", { class: "rt" }, [h("thead", null, [h("tr", null, cols.map(function (c, i) { return h("th", { scope: "col", class: i > 0 && i < 7 ? "n" : "", text: c }); }))]), tb]);
     function drawBody() {
@@ -642,7 +711,7 @@
           num(t.keep, "keep"), num(t.improve, "improve"), num(t.combine, "combine"), num(t.cut, "cut"), h("td", { class: "n", text: t.notes ? String(t.notes) : "" }),
         ]);
         if (owner) {
-          var d = S.data.decisions[f.id] || {};
+          var d = dec(f.id) || {};
           var dsel = h("select", { "aria-label": "Your decision on " + f.title, "data-d": d.d || "", onchange: function () { setDecision(f.id, { d: dsel.value }); render(true); } });
           DECIDE.forEach(function (o) { var op = h("option", { value: o[0], text: o[1] }); if ((d.d || "") === o[0]) op.selected = true; dsel.appendChild(op); });
           var dn = h("input", { type: "text", placeholder: "Note for the build list", "aria-label": "Note on " + f.title, value: d.n || "", maxlength: "1000", oninput: function () { setDecision(f.id, { n: dn.value }, true); } });
@@ -665,7 +734,10 @@
 
   // ---------- comments on a spot ----------
   function deepAt(x, y) {
-    var el = document.elementFromPoint(x, y), guard = 0;
+    var o = off();
+    if (x < o.x || y < o.y || x > o.r || y > o.b) return null;
+    x -= o.x; y -= o.y;
+    var el = AD().elementFromPoint(x, y), guard = 0;
     while (el && el.shadowRoot && guard++ < 6) { var inner = el.shadowRoot.elementFromPoint(x, y); if (!inner || inner === el) break; el = inner; }
     return el;
   }
@@ -682,19 +754,19 @@
       var all = r.querySelectorAll(p.tag || "*");
       for (var i = 0; i < all.length && !hit; i++) { var e = all[i]; if (e === host) continue; var t = (e.textContent || "").replace(/\s+/g, " ").trim(); if (t.slice(0, 80) === p.label) { var rc = e.getBoundingClientRect(); if (rc.width && rc.height) hit = e; } }
       if (!hit) { var every = r.querySelectorAll("*"); for (var j = 0; j < every.length && !hit; j++) if (every[j].shadowRoot && every[j] !== host) walk(every[j].shadowRoot); }
-    })(document);
+    })(AD());
     return hit;
   }
   var markTimer = null;
   function placeMarks() {
     layer.marks.textContent = "";
     if (S.board.open || S.results.open || S.signin || !S.who) return;
-    var pins = pinsFor(normPath(S.path));
+    var pins = pinsFor(normPath(S.path)), o = off(), aw = AW();
     pins.forEach(function (x, i) {
       var el = findByLabel(x.p), px, py;
-      if (el) { var rc = el.getBoundingClientRect(); px = Math.max(14, rc.left - 4); py = Math.max(14, rc.top - 4); }
-      else { px = (x.p.rx || 0.5) * window.innerWidth; py = (x.p.py || 100) - window.scrollY; }
-      if (py < -20 || py > window.innerHeight + 20) return;
+      if (el) { var rc = el.getBoundingClientRect(); px = Math.max(o.x + 14, o.x + rc.left - 4); py = Math.max(o.y + 14, o.y + rc.top - 4); }
+      else { px = o.x + (x.p.rx || 0.5) * aw.innerWidth; py = o.y + (x.p.py || 100) - aw.scrollY; }
+      if (py < o.y - 20 || py > o.b + 20) return;
       layer.marks.appendChild(h("button", { class: "mk", type: "button", style: "left:" + px + "px;top:" + py + "px", title: nameOf(x.key) + ": " + x.p.text, "aria-label": "Comment " + (i + 1) + " by " + nameOf(x.key), onclick: function () { S.open = true; S.tab = "page"; saveUi(); render(true); var row = root.querySelector('[data-pin="' + x.p.id + '"]'); if (row && row.scrollIntoView) row.scrollIntoView({ block: "center" }); } }, [String(i + 1)]));
     });
   }
@@ -709,9 +781,9 @@
       var el = deepAt(e.clientX, e.clientY);
       catcher.style.display = "";
       if (!el) return;
-      var L = labelOf(el), rc = L.el.getBoundingClientRect();
+      var L = labelOf(el), rc = L.el.getBoundingClientRect(), o = off();
       S.pick = false;
-      S.compose = { label: L.label, tag: L.tag, x: e.clientX, y: e.clientY, rect: { l: rc.left, t: rc.top, w: rc.width, h: rc.height } };
+      S.compose = { label: L.label, tag: L.tag, x: e.clientX, y: e.clientY, rect: { l: o.x + rc.left, t: o.y + rc.top, w: rc.width, h: rc.height } };
       render(true);
     } });
     return [catcher, h("div", { class: "hint" }, ["Tap the thing you want to talk about", h("button", { type: "button", onclick: function () { S.pick = false; S.open = !!S.pickBack; render(true); } }, ["Cancel"])])];
@@ -724,7 +796,7 @@
     var pf = pageFeature();
     function saveIt() {
       var text = ta.value.trim(); if (!text) { ta.focus(); return; }
-      sendFeedback({ fid: pf ? pf.id : "", path: normPath(S.path), spot: true, label: c.label, tag: c.tag, rx: c.x / window.innerWidth, py: c.y + window.scrollY, text: text.slice(0, 1500) }, function (ok) {
+      sendFeedback({ fid: pf ? pf.id : "", path: normPath(S.path), spot: true, label: c.label, tag: c.tag, rx: (c.x - off().x) / AW().innerWidth, py: c.y - off().y + AW().scrollY, text: text.slice(0, 1500) }, function (ok) {
         if (!ok) return;
         S.compose = null; S.open = !!S.pickBack; saveUi(); render(true);
       });
@@ -761,12 +833,13 @@
     DATA.boards.forEach(function (x) { var o = h("option", { value: x.id, text: x.name }); if (x.id === bid) o.selected = true; bs.appendChild(o); });
     var ws = h("select", { "aria-label": "Whose arrangement", onchange: function () { S.board.whose = ws.value; render(true); } });
     ws.appendChild(h("option", { value: "", text: "My arrangement" }));
-    Object.keys(S.data.boards).forEach(function (k) { var p = k.split("__"); if (p[1] !== bid || p[0] === me()) return; var o = h("option", { value: p[0], text: nameOf(p[0]) + "'s arrangement" }); if (S.board.whose === p[0]) o.selected = true; ws.appendChild(o); });
+    arrangers(bid).forEach(function (w) { if (w === me()) return; var o = h("option", { value: w, text: nameOf(w) + "'s arrangement" }); if (S.board.whose === w) o.selected = true; ws.appendChild(o); });
+    var phone = view() === "m", mineHere = !!rawBoard(me(), bid);
     var seg = h("div", { class: "seg", role: "group", "aria-label": "Arrange or preview" }, [["", "Arrange"], ["1", "Preview"]].map(function (o) { return h("button", { type: "button", "aria-pressed": (!!S.board.preview) === (!!o[0]) ? "true" : "false", text: o[1], onclick: function () { S.board.preview = !!o[0]; saveUi(); render(true); } }); }));
-    var head = h("div", { class: "bh" }, [h("h2", { text: "Layout board" }), bs, ws, seg, h("span", { class: "sp" }),
-      !ro && boardChanged(me(), bid) ? h("button", { class: "btn sm", type: "button", onclick: function (e) { openMenu(e.currentTarget, function (m) { m.appendChild(h("div", { class: "mh", text: "Put it back the way it is today?" })); m.appendChild(h("button", { type: "button", text: "Yes, start over", onclick: function () { closeMenu(); delete S.data.boards[me() + "__" + bid]; save("boards/" + me() + "__" + bid); render(true); } })); m.appendChild(h("button", { type: "button", text: "Keep my arrangement", onclick: closeMenu })); }); } }, ["Start over"]) : null,
+    var head = h("div", { class: "bh" }, [h("h2", { text: "Layout board" }), viewSeg(true), bs, ws, seg, h("span", { class: "sp" }),
+      !ro && mineHere ? h("button", { class: "btn sm", type: "button", onclick: function (e) { openMenu(e.currentTarget, function (m) { m.appendChild(h("div", { class: "mh", text: phone ? "Make the phone layout follow your desktop one again?" : "Put it back the way it is today?" })); m.appendChild(h("button", { type: "button", text: phone ? "Yes, match desktop" : "Yes, start over", onclick: function () { closeMenu(); delete S.data.boards[me() + "__" + vk(bid)]; save("boards/" + me() + "__" + vk(bid)); render(true); } })); m.appendChild(h("button", { type: "button", text: "Keep my arrangement", onclick: closeMenu })); }); } }, [phone ? "Match desktop" : "Start over"]) : null,
       h("button", { class: "btn sm pri", type: "button", onclick: function () { S.board.open = false; S.open = true; S.tab = "layout"; saveUi(); render(true); } }, ["Done"])]);
-    var help = h("div", { class: "bhelp", text: ro ? "You're looking at " + nameOf(S.board.whose) + "'s arrangement. Switch back to yours to make changes." : "Drag a card by its grip to move it. Each group can be a section, a tab or an accordion. Use a card's ⋯ to combine it with another, cut it or add a note. " + (boardChanged(me(), bid) ? "Saved " + ago(b.t) + "." : "This is how it is today.") });
+    var help = h("div", { class: "bhelp", text: ro ? "You're looking at " + nameOf(S.board.whose) + "'s arrangement. Switch back to yours to make changes." : "Drag a card by its grip to move it. Each group can be a section, a tab or an accordion. Use a card's ⋯ to combine it with another, cut it or add a note. " + (phone && !mineHere ? "The phone layout follows your desktop one until you change something here. " : "") + (boardChanged(me(), bid) ? "Saved " + ago(b.t) + "." : "This is how it is today.") });
     var cols = h("div", { class: "cols" });
 
     function cardEl(cid, gid) {
@@ -855,7 +928,7 @@
   // The board drawn as the menu or screen it describes: sections stay open, tabs become a tab bar, accordions fold.
   var ACCENT = { organizer: "#F26A1E", venue: "#2FB8A2", promoter: "#FF5A8E", creator: "#C084FC", door: "#4C8DFF" };
   function previewEl(b, def, ro) {
-    var stack = /-home$/.test(def.id), live = function (g) { return g.cards.filter(function (c) { return FB[c] || (b.ideas || {})[c]; }); };
+    var stack = /-home$/.test(def.id) || view() === "m", live = function (g) { return g.cards.filter(function (c) { return FB[c] || (b.ideas || {})[c]; }); };
     var tabs = b.groups.filter(function (g) { return g.kind === "tab"; }), main = b.groups.filter(function (g) { return g.kind !== "tab"; }), pages = [];
     if (main.length) pages.push({ name: tabs.length ? "Main" : "", groups: main });
     tabs.forEach(function (g) { pages.push({ name: g.name || "Tab", groups: [g], tab: true }); });
@@ -867,7 +940,7 @@
       return h("div", { class: "pvt" + (idea ? " idea" : "") }, kids);
     }
     function grid(g) { var cs = live(g); return cs.length ? h("div", { class: "pvgrid" + (stack ? " stack" : "") }, cs.map(tile)) : h("p", { class: "pvempty", text: "Nothing in here yet." }); }
-    var inner = h("div", { class: "pvin" }, [h("div", { class: "pvh" }, [h("p", { class: "eyebrow", style: "color:var(--pa)", text: (ro ? nameOf(S.board.whose) + "'s layout" : boardChanged(me(), def.id) ? "Your layout" : "How it is today") }), h("h3", { text: def.name.replace(/^.*?: /, "").replace(/^./, function (c) { return c.toUpperCase(); }) + " · " + (DASH[def.dash] || {}).name }), h("p", { class: "sm", text: stack ? "The parts of the screen in the order you put them, top to bottom." : "The menu the way you arranged it. Tap a feature to open it." })])]);
+    var inner = h("div", { class: "pvin" + (view() === "m" ? " ph" : "") }, [h("div", { class: "pvh" }, [h("p", { class: "eyebrow", style: "color:var(--pa)", text: VNAMES[view()] + " · " + (ro ? nameOf(S.board.whose) + "'s layout" : boardChanged(me(), def.id) ? "Your layout" : "How it is today") }), h("h3", { text: def.name.replace(/^.*?: /, "").replace(/^./, function (c) { return c.toUpperCase(); }) + " · " + (DASH[def.dash] || {}).name }), h("p", { class: "sm", text: stack ? "The parts of the screen in the order you put them, top to bottom." : "The menu the way you arranged it. Tap a feature to open it." })])]);
     if (pages.length > 1) inner.appendChild(h("div", { class: "pvtabs", role: "tablist" }, pages.map(function (pg, i) { return h("button", { type: "button", role: "tab", "aria-selected": i === cur ? "true" : "false", text: pg.name, onclick: function () { S.board.ptab = i; render(true); } }); })));
     if (!page) inner.appendChild(h("p", { class: "pvempty", text: "This board has no groups yet." }));
     else page.groups.forEach(function (g) {
@@ -902,7 +975,7 @@
   }
 
   // ---------- wiring ----------
-  window.addEventListener("tkz-route", function (e) { S.path = e.detail || ""; var r = document.getElementById("root"); if (r && document.documentElement.classList.contains("me-rv-dock")) r.scrollTop = 0; if (!S.pick && !S.compose) render(); });
+  window.addEventListener("tkz-route", function (e) { if (frame) return; S.path = e.detail || ""; var r = document.getElementById("root"); if (r && document.documentElement.classList.contains("me-rv-dock")) r.scrollTop = 0; if (!S.pick && !S.compose) render(); });
   window.addEventListener("keydown", function (e) {
     if (e.key !== "Escape") return;
     if (menuEl) { closeMenu(); return; }
