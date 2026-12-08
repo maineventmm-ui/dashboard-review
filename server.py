@@ -122,8 +122,9 @@ def fingerprint(code):
 try:
     _seats = json.loads(Path(os.environ.get("SEATS_FILE") or (Path(__file__).parent / "seats.json")).read_text())
     SEAT_SALT, SEAT_ITER, SEATS = bytes.fromhex(_seats["salt"]), int(_seats["iter"]), {v: k for k, v in _seats["seats"].items()}
+    SEAT_NAMES = {k: str(v)[:40] for k, v in (_seats.get("names") or {}).items()}     # a passcode can be made for a named person
 except Exception:
-    SEAT_SALT, SEAT_ITER, SEATS = b"", 0, {}
+    SEAT_SALT, SEAT_ITER, SEATS, SEAT_NAMES = b"", 0, {}, {}
 
 
 def seat_for(code):
@@ -303,7 +304,7 @@ async def login(request: Request):
             if k:      # first use: the passcode becomes this person's, and the site asks their name
                 now = int(time.time() * 1000)
                 store.put("seats", k, {"t": now})
-                store.put("people", k, {"name": "", "dash": "organizer", "active": True, "code": fp, "made": now, "seat": True})
+                store.put("people", k, {"name": SEAT_NAMES.get(k, ""), "dash": "organizer", "active": True, "code": fp, "made": now, "seat": True})
                 people(fresh=True)
                 key = k
     if not key:

@@ -5,7 +5,8 @@
 Writes the passcodes to that file (hand them out from there, then delete it) and writes seats.json here, which
 holds only a slow, salted hash of each one. Each passcode works for one person: the first time it is used the
 site asks for their name and from then on it is theirs. The owner sees them under People and can turn one off
-or give out a new one. Running this again replaces every passcode that has not been used yet.
+or give out a new one. Running this again replaces every passcode that has not been used yet. To make a passcode for
+a named person, add them under "names" in seats.json, next to that passcode's seat.
 """
 import hashlib, json, secrets, sys
 from pathlib import Path

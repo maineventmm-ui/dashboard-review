@@ -215,6 +215,10 @@ with sync_playwright() as pw:
     co.request.delete(BASE + "/_rv/people/seat-test01?wipe=1")
     r = b.new_context().request.post(BASE + "/_rv/login", data={"code": "SEAT-TEST-2345"}); step("Once removed, that passcode can't be used again", r.status == 401)
 
+    cz = b.new_context(); r = cz.request.post(BASE + "/_rv/login", data={"code": "seat-name-2345"})
+    me2 = cz.request.get(BASE + "/_rv/state").json()["me"]
+    step("A passcode made for a named person signs them in under that name", r.status == 200 and me2["name"] == "AZ" and me2["key"] == "seat-test02", str(me2))
+
     # access off
     co.request.delete(BASE + "/_rv/people/navi-test")
     r = cr.request.get(BASE + "/_rv/state"); step("Turning off a passcode signs that person out", r.status == 401)
