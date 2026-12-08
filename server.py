@@ -262,7 +262,17 @@ def fail(msg, code=400):
 
 @app.get("/healthz")
 def healthz():
-    return {"ok": True}
+    """Up, and whether what people do is being kept: a real write and read against the database. No names, no data."""
+    if not store.durable:
+        return {"ok": True, "saving": "not saved: no database is set, so a restart wipes everything"}
+    try:
+        stamp = int(time.time() * 1000)
+        store.put("health", "check", {"t": stamp})
+        kept = (store.all("health").get("check") or {}).get("t") == stamp
+        return {"ok": True, "saving": "database", "database": "write and read worked" if kept else "wrote but could not read it back",
+                "people": len(store.all("people")), "reviews": len(store.all("marks")), "layouts": len(store.all("boards")) + len(store.all("screens"))}
+    except Exception as e:
+        return JSONResponse({"ok": False, "saving": "database", "database": "cannot reach it: " + type(e).__name__}, status_code=503)
 
 
 @app.get("/robots.txt")
