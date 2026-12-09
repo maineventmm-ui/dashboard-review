@@ -238,6 +238,19 @@ with sync_playwright() as pw:
     co.request.delete(BASE + "/_rv/people/navi-test")
     r = cr.request.get(BASE + "/_rv/state"); step("Turning off a passcode signs that person out", r.status == 401)
     step("Their review stays in the results", "navi-test" in co.request.get(BASE + "/_rv/state").json()["marks"])
+
+    # the sealed export: anyone can fetch it, only the private key opens it
+    sys.path.insert(0, "tools"); from open_export import open_sealed
+    cx = b.new_context(); r = cx.request.get(BASE + "/_rv/export"); sealed = r.text()
+    step("The export comes back as one locked block, with nothing readable in it", r.status == 200 and "navi" not in sealed.lower() and "{" not in sealed, sealed[:80])
+    doc = open_sealed(open("/tmp/dr-export.key").read(), sealed); flat = __import__("json").dumps(doc)
+    step("With the private key it opens to everyone's review", "navi-test" in doc["marks"] and "navi-test" in doc["people"] and "navi-test" in doc["pins"] and bool(doc["boards"]), str({k: list(doc[k]) for k in ("people", "marks", "pins", "boards")})[:300])
+    step("No passcode or passcode fingerprint is in the export", '"code"' not in flat and OWNER not in flat and "SEATTEST" not in flat)
+    other = __import__("subprocess").run([sys.executable, "tools/export_key.py", "/tmp/dr-other.key"], capture_output=True); bad = False
+    try: open_sealed(open("/tmp/dr-other.key").read(), sealed)
+    except Exception: bad = True
+    __import__("os").remove("/tmp/dr-other.key")
+    step("Another key can't open it", bad)
     step("No page errors", not errors, errors[:3])
     b.close()
 print(f"{sum(results)} of {len(results)} passed")

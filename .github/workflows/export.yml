@@ -1,0 +1,25 @@
+name: Export
+# Fetches the sealed export from the live site and leaves it on the branch export-data.
+# It is locked to the owner's key, so what lands here can't be read without the private key.
+on:
+  push:
+    branches: [pull-export]
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  pull:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      SITE: https://main-event-dashboards.onrender.com
+    steps:
+      - run: |
+          mkdir out && cd out
+          curl -fsS --retry 12 --retry-delay 15 --retry-all-errors --max-time 120 "$SITE/_rv/export" -o export.txt
+          date -u +%FT%TZ > at.txt
+          wc -c export.txt
+          git init -q -b export-data
+          git add .
+          git -c user.name="Main Event" -c user.email="maineventmm-ui@users.noreply.github.com" commit -qm "Sealed export"
+          git push -f "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" export-data

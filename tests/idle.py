@@ -36,6 +36,7 @@ with sync_playwright() as pw:
     p.wait_for_selector("#me-review", state="attached", timeout=30000)
     p.wait_for_selector("#c", timeout=30000); p.wait_for_timeout(800)
     step("Left alone, the page goes back to sign in and says why", "signed out" in p.inner_text("#e").lower(), p.inner_text("#e"))
+    step("With no export key set, the export is switched off", b.new_context().request.get(BASE + "/_rv/export").status == 404)
     b.close()
 
 print(f"{sum(results)} of {len(results)} passed")

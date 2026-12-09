@@ -9,6 +9,8 @@ Settings (environment):
                   between releases or everyone is signed out and every passcode stops working.
   MONGO_URL       the database. Without it the server keeps data in a file, which a new release wipes.
   DB_NAME         database name (default dashboard_review)
+  EXPORT_PUBLIC_KEY  optional. The owner's public key. With it set, /_rv/export hands out the whole review locked to
+                  that key, for making reports away from the site. Only the matching private key opens it.
 """
 import base64
 import gzip
@@ -35,6 +37,7 @@ MONGO_URL = os.environ.get("MONGO_URL", "").strip()
 DB_NAME = os.environ.get("DB_NAME", "dashboard_review")
 COOKIE = "dr_session"
 IDLE = int(os.environ.get("IDLE_SECONDS") or 600)     # signed out after this long without touching the site
+EXPORT_PUBLIC_KEY = os.environ.get("EXPORT_PUBLIC_KEY", "").strip()
 MAX_BODY = 300_000
 DASHBOARDS = {"organizer", "venue", "promoter", "creator", "door"}
 VERDICTS = {"keep", "improve", "combine", "cut"}
@@ -250,7 +253,7 @@ async def guard(request: Request, call_next):
     response = await call_next(request)
     # Being signed in lasts while the person is doing something: anything they open or save counts, and the page's own
     # background check counts only when it says they touched the screen since the last one.
-    if response.status_code < 400 and path not in ("/_rv/login", "/_rv/logout", "/healthz"):
+    if response.status_code < 400 and path not in ("/_rv/login", "/_rv/logout", "/_rv/export", "/healthz"):
         key = unsign(request.cookies.get(COOKIE, ""))
         if key and (path != "/_rv/state" or request.headers.get("x-active") == "1"):
             keep(response, key, request.url.scheme == "https" or request.headers.get("x-forwarded-proto") == "https")
@@ -284,6 +287,53 @@ def healthz():
                 "people": len(store.all("people")), "reviews": len(store.all("marks")), "layouts": len(store.all("boards")) + len(store.all("screens"))}
     except Exception as e:
         return JSONResponse({"ok": False, "saving": "database", "database": "cannot reach it: " + type(e).__name__}, status_code=503)
+
+
+# ---------- the whole review, locked to the owner's key ----------
+_pulls = {}
+
+
+def seal(pub_b64, data):
+    """Locks data so that only the private half of pub_b64 opens it: a throwaway X25519 key, HKDF, ChaCha20-Poly1305."""
+    from cryptography.hazmat.primitives import hashes
+    from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey, X25519PublicKey
+    from cryptography.hazmat.primitives.ciphers.aead import ChaCha20Poly1305
+    from cryptography.hazmat.primitives.kdf.hkdf import HKDF
+    from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
+    pub = base64.b64decode(pub_b64)
+    once = X25519PrivateKey.generate()
+    once_pub = once.public_key().public_bytes(Encoding.Raw, PublicFormat.Raw)
+    key = HKDF(algorithm=hashes.SHA256(), length=32, salt=None, info=b"dashboard-review export 1" + once_pub + pub).derive(once.exchange(X25519PublicKey.from_public_bytes(pub)))
+    nonce = secrets.token_bytes(12)
+    return base64.b64encode(once_pub + nonce + ChaCha20Poly1305(key).encrypt(nonce, data, None)).decode()
+
+
+@app.get("/_rv/export")
+def export(request: Request):
+    """Everyone's grades, calls, comments and layouts in one piece, for the owner to make reports from. It is switched
+    off unless EXPORT_PUBLIC_KEY is set, and what it hands out is locked to that key: without the private half, which
+    is never on this server, it is noise. No passcodes or passcode fingerprints are in it."""
+    if not EXPORT_PUBLIC_KEY:
+        return fail("Not found.", 404)
+    ip, now = client_ip(request), time.time()
+    hits = [t for t in _pulls.get(ip, []) if now - t < 600]
+    if len(hits) >= 12:
+        return fail("Too many requests. Try again in a few minutes.", 429)
+    _pulls[ip] = hits + [now]
+    ppl = people(fresh=True)
+    doc = {
+        "at": int(now * 1000),
+        "owner": owner_profile()["name"],
+        "people": {k: {"name": v.get("name") or "", "dash": v.get("dash") or "organizer", "active": v.get("active", True), "seat": bool(v.get("seat")),
+                       "seen": v.get("seen") or 0, "made": v.get("made") or 0} for k, v in ppl.items() if k != "owner"},
+        "marks": store.all("marks"), "pins": store.all("pins"), "boards": store.all("boards"),
+        "screens": store.all("screens"), "decisions": store.all("decisions"),
+    }
+    try:
+        sealed = seal(EXPORT_PUBLIC_KEY, gzip.compress(json.dumps(doc, separators=(",", ":")).encode()))
+    except Exception as e:
+        return fail("The export key on this site isn't usable: " + type(e).__name__, 503)
+    return Response(sealed, media_type="text/plain", headers={"Cache-Control": "no-store"})
 
 
 @app.get("/robots.txt")

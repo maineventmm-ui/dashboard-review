@@ -81,3 +81,14 @@ bash tests/run.sh
 ## Update the dashboards or the feature list
 
 See `tools/README.md`.
+
+## Taking the whole review off the site
+
+`/_rv/export` hands out everyone's grades, calls, comments and layouts in one block, locked to the owner's key. It is off until `EXPORT_PUBLIC_KEY` is set on the host.
+
+```
+python tools/export_key.py /safe/place/review-export.key     # makes the pair once, prints the public key for the host
+python tools/open_export.py /safe/place/review-export.key export.txt review.json
+```
+
+The private key stays off the server and out of this repo. Pushing the branch `pull-export` runs the workflow "Export", which fetches the block from the live site and leaves it on the branch `export-data`. No passcodes or fingerprints are in it.
