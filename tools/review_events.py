@@ -148,6 +148,14 @@ for p in sorted(list(SRC.rglob("*.js")) + list(SRC.rglob("*.jsx"))):
         p.write_text(s)
         changed[rel] = changed.get(rel, 0) + n
 
+# ---- three organizer pages that were built straight against the backend ----
+# Staff, Verified organizer and Refer an organizer only load on the live site. Here they load too, and site/more.js
+# answers them (see tools/sample_pages.py), so they show a working page instead of "Loading" forever.
+edit("vx/liveOrg.js", [
+    ('export function liveMount(page, env) {\n  if (!LIVE) return;',
+     'export function liveMount(page, env) {\n  if (!LIVE) { if (page === "overify" || page === "oref" || page === "ostaff") { adminMount(page); staffMount(page); } return; }'),
+])
+
 # the recorded sample answers this site ships (site/rec.js) name the same shows
 if len(sys.argv) > 2:
     rec = Path(sys.argv[2])

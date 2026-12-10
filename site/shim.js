@@ -213,6 +213,8 @@
     try { return JSON.parse(body); } catch (e) { return {}; }
   }
 
+  var MISSES = [];                                   // GETs the sample data had no answer for, so a test can catch an empty screen
+  window.__tkzMisses = function () { return MISSES.slice(); };
   window.__tkzFind = function (m, path) { return find(String(m).toUpperCase(), path); };
   window.__tkzSwitch = function (r, path) { if (ROLES.indexOf(r) < 0) return; setRole(r); sset("tkz_preview_next", path || HOME[r]); try { history.replaceState(null, "", ORIGIN_HREF); } catch (e) {} location.replace(ORIGIN_HREF); };
   window.__tkzRole = function () { return role; };
@@ -248,7 +250,7 @@
 
     var hit = find(method, path);
     if (hit) return hit;
-    if (method === "GET") return json(404, { detail: "This screen's data wasn't captured in the preview." });
+    if (method === "GET") { MISSES.push(path); if (MISSES.length > 200) MISSES.shift(); return json(404, { detail: "This screen's data wasn't captured in the preview." }); }
     if (/\/(visit|track|click|view|join|impression)s?$/.test(p)) return json(200, { ok: true });
     return json(400, { detail: "Preview mode: this action isn't saved. Everything else on the page is real data from the app." });
   }

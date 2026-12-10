@@ -6,7 +6,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import rows
 EV='e80143e6-534f-46a5-a011-01488c837459'; TOUR='5a730d44-2b42-4735-832d-4ce07c324df9'
 OPEN={'[event]':EV,'[tour]':TOUR,'[id]':EV,'[handle]':'nova_events'}
-SPECIAL={'/checkin/[event]':'/checkin/rod-wave-afterparty','/studio/[id]':'/studio/money-room-live','/promoter/gigs/[event]':'/promoter/gigs/1b2815d5-e966-4a9b-aa12-cce034254569','/dashboard':'/dashboard/promoter','/events/[event]/studio':'/events/founders-live-seminar/studio'}
+SPECIAL={'/checkin/[event]':'/checkin/rod-wave-afterparty','/studio/[id]':'/studio/money-room-live','/promoter/gigs/[event]':'/promoter/gigs/rnb','/dashboard':'/dashboard/promoter','/events/[event]/studio':'/events/founders-live-seminar/studio'}
 def dash_of(area,who):
     if area.startswith('Organizer:'): return 'organizer'
     if area.startswith('Venue'): return 'venue'

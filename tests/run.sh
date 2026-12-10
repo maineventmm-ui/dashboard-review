@@ -12,6 +12,8 @@ EXPORT_PUBLIC_KEY="$(python3 tools/export_key.py /tmp/dr-export.key)" OWNER_CODE
 PID=$!
 for i in $(seq 1 40); do curl -s -o /dev/null localhost:8770/healthz && break; sleep 0.5; done
 python3 tests/e2e.py http://localhost:8770 "${1:-/tmp}"; RC=$?
+# every page a feature opens shows something (prints only the ones that don't)
+python3 tests/pages.py http://localhost:8770 OWNR-TEST-2026 | grep -v "^PASS"; RC3=${PIPESTATUS[0]}
 kill $PID
 # being signed out after a quiet stretch, on a second copy with a short limit
 rm -f /tmp/dr-idle.json
@@ -20,4 +22,4 @@ PID=$!
 for i in $(seq 1 40); do curl -s -o /dev/null localhost:8771/healthz && break; sleep 0.5; done
 python3 tests/idle.py http://localhost:8771; RC2=$?
 kill $PID
-[ $RC -eq 0 ] && [ $RC2 -eq 0 ]; exit $?
+[ $RC -eq 0 ] && [ $RC2 -eq 0 ] && [ $RC3 -eq 0 ]; exit $?

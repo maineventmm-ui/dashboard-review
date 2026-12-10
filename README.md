@@ -92,3 +92,13 @@ python tools/open_export.py /safe/place/review-export.key export.txt review.json
 ```
 
 The private key stays off the server and out of this repo. Pushing the branch `pull-export` runs the workflow "Export", which fetches the block from the live site and leaves it on the branch `export-data`. No passcodes or fingerprints are in it.
+
+## Pages that only ran on real data
+
+Staff, Verified organizer and Refer an organizer were built straight against the backend, so on sample data they sat on "Loading". `tools/review_events.py` now lets them load in this build, and `site/more.js` answers them. The staff answers come from the platform's own staff code run on an in memory database:
+
+```
+python tools/sample_pages.py /path/to/platform site/more.js
+```
+
+`tests/pages.py` opens every page a feature points at and fails on one that is still loading, could not load, opens on a dead end or asks the sample data for something it has no answer for. It runs with the other tests. Pages it has found and that are not fixed yet sit in its `KNOWN` list.
