@@ -29,9 +29,8 @@ TEXT = """() => { const txt = r => { let s = ''; const w = document.createTreeWa
 DEAD = [("still loading", re.compile(r"Loading…")), ("could not load", re.compile(r"This page could not load|didn't load\. Refresh|wasn't captured in the preview")),
         ("dead end", re.compile(r"This gig is not open any more|Page not found|That page is part of the public site"))]
 SAMPLE_ONLY = re.compile(r"^/api/(admin/|site-gate)")          # nothing a reviewer's page should need
-# Found by this sweep and not fixed yet. They print as KNOWN and don't fail the run; take a page off the list when it works.
-KNOWN = {"/events/founders-live-seminar/studio": "the studio only opens for the event's host, and the sample has no stage for it",
-         "/organizer/events/e80143e6-534f-46a5-a011-01488c837459/videos": "the sample has no videos list for this event"}
+# Pages this sweep found that are not fixed yet go here as path: reason. They print as KNOWN and don't fail the run.
+KNOWN = {}
 
 bad = []
 with sync_playwright() as pw:

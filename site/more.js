@@ -1,6 +1,6 @@
-/* Sample answers for three organizer pages that were built straight against the backend and so had nothing to show
-   on sample data: Staff, Verified organizer and Refer an organizer. Loaded after rec.js and before shim.js.
-   The staff block is written by tools/sample_pages.py from the platform's own staff code. The other two are small
+/* Sample answers for pages that were built straight against the backend and so had nothing to show on sample data:
+   Staff, Verified organizer, Refer an organizer, Event videos and Event studio. Loaded after rec.js and before shim.js.
+   The staff block is written by tools/sample_pages.py from the platform's own staff code. The others are small
    and written here in the shape the backend returns. Dates move with today, so tonight is always tonight. */
 (function () {
   "use strict";
@@ -50,5 +50,36 @@
     code: CODE, link: location.origin + "/register?oref=" + CODE, bonus_cents: 20000,
     referrals: [ref(3, "Kia Monroe", "signed_up", 9), ref(2, "Lavish Group", "earned", 38, 6), ref(1, "704 Collective", "paid", 96, 61, 47)],
     counts: { signed_up: 1, earned: 1, paid: 1 }, owed_cents: 20000, paid_cents: 20000
+  });
+  // Event videos: the lessons page of an online event, with five videos ready and one still processing
+  var SEMINAR = "e80143e6-534f-46a5-a011-01488c837459";
+  function vid(n, title, seconds, quality, status, free) {
+    var hd = quality === "4K";
+    return { id: "vid-" + n, title: title, order: n - 1, free: !!free, status: status, seconds: seconds, quality: quality,
+      width: status === "ready" ? (hd ? 3840 : 1920) : 0, height: status === "ready" ? (hd ? 2160 : 1080) : 0, created_at: ago(12 - n), error: "" };
+  }
+  put("GET /api/organizer/events/" + SEMINAR + "/videos", {
+    ready: true, signing: true, max_quality: "4K", capped: false,
+    event: { id: SEMINAR, title: "Founders Live: Pitch-Ready Seminar", slug: "founders-live-seminar", status: "published", on_demand: true },
+    videos: [
+      vid(1, "Welcome and how the seminar works", 252, "4K", "ready", true),
+      vid(2, "The 3 minute pitch, start to finish", 1120, "4K", "ready"),
+      vid(3, "Your numbers slide", 1325, "4K", "ready"),
+      vid(4, "Handling investor questions", 1651, "1080p", "ready"),
+      vid(5, "Live pitch reviews", 2477, "4K", "ready"),
+      vid(6, "Closing and next steps", 0, "", "processing")
+    ]
+  });
+
+  // Event studio: the host's studio before going live, with three people in the room asking to come on camera
+  function hand(n, name, minutes) {
+    return { id: "hand-" + n, user_id: "viewer-" + n, name: name, status: "waiting", seconds: 300, raised_at: new Date(now.getTime() - minutes * 6e4).toISOString(), invited_at: null,
+      identity: "", mic_off: false, cam_off: false, until: 0, left: null, picture: 0, camera: 0, picture_why: "", on_for: null };
+  }
+  put("GET /api/stage/" + SEMINAR, {
+    open: false, ready: true, host: true, me: "a275bac1-24cd-4db5-bddb-ede295630519", signed_in: true, mine: null, on_stage: [],
+    consent_text: "When you turn this on, everyone in this room can see and hear you, and the host can take you off at any time. You confirm you are 18 or older.",
+    durations: [60, 300, 900, 0], layout: { view: "gallery", pin: "", choose: false },
+    hands: [hand(1, "Imani Carter", 6), hand(2, "Trey Coleman", 4), hand(3, "Nia Brooks", 1)], out: [], banned: []
   });
 })();

@@ -95,7 +95,7 @@ The private key stays off the server and out of this repo. Pushing the branch `p
 
 ## Pages that only ran on real data
 
-Staff, Verified organizer and Refer an organizer were built straight against the backend, so on sample data they sat on "Loading". `tools/review_events.py` now lets them load in this build, and `site/more.js` answers them. The staff answers come from the platform's own staff code run on an in memory database:
+Staff, Verified organizer and Refer an organizer were built straight against the backend, so on sample data they sat on "Loading". `tools/review_events.py` now lets them load in this build, and `site/more.js` answers them. Event videos and Event studio had the same gap (no sample answer), and `site/more.js` answers those too. The studio turns the camera on the way the real one does; the picture stays in the browser and Go live is not saved. The staff answers come from the platform's own staff code run on an in memory database:
 
 ```
 python tools/sample_pages.py /path/to/platform site/more.js
